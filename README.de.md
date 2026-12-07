@@ -69,6 +69,8 @@ statt das veränderte Ziel zu überschreiben.
 Der Aufruf `./install.sh --uninstall` entfernt ausschließlich Artefakte mit passendem ncpin-Besitzmarker
 beziehungsweise den exakten ncpin-Symlink.
 
+Version 1.3.16 (2026-12-07) bietet in „Lokal halten“ für eine einzelne Datei mit veraltetem Platzhalter den direkten Download über Nextcloud an. „Speicher freigeben“ erkennt eine bereits umbenannte, noch vollständige Datei anhand des Sync-Journals als laufenden Auftrag.
+
 Version 1.3.15 (2026-11-12) erhält ausgetauschte Zwischenstände bei der Bereinigung und unterstützt den Stage-Bau mit modernen Python-Versionen.
 
 Version 1.3.14 (2026-11-10) lässt die beiden Apps die Übergabe des Pin-Auftrags bestätigen; Nextcloud arbeitet anschließend im Hintergrund weiter. Die Apps warten nicht mehr auf fertige Downloads und melden keinen Wartezeitfehler bei weiterlaufender Synchronisation. Prüf- und Übergabefehler werden weiterhin angezeigt; die CLI behält `--wait`.
@@ -124,6 +126,8 @@ nur über einen erneuten `./install.sh`-Lauf.
 
 Die Apps prüfen und übergeben den Auftrag und bestätigen anschließend die Übergabe. Nextcloud führt Downloads oder Speicherfreigaben im Hintergrund zu Ende. Wer ausdrücklich auf den Zielzustand warten möchte, nutzt die CLI mit `--wait`.
 
+Bei einem veralteten Sync-Journaleintrag für eine einzelne `.nextcloud`-Datei bietet „Lokal halten“ die Schaltfläche **Mit Nextcloud laden** an. Nach der Bestätigung lädt der Client die Datei und kann sie anschließend in der Standard-App öffnen. Für ganze Ordner steht die Verfügbarkeitsaktion im Ordnermenü der Nextcloud-Einstellungen zur Verfügung.
+
 - Auto-erkannt; per Env steuerbar: `NCPIN_SIGN_ID`, `NOTARY_PROFILE` bzw. das ältere `NCPIN_NOTARY_PROFILE` (ein
   `xcrun notarytool store-credentials`-Profil), `NCPIN_NOTARIZE=0` (bewusst nur signieren, z.B.
   offline). Ein explizit leeres `NCPIN_SIGN_ID` erzwingt den lokalen Ad-hoc-Modus ohne
@@ -147,6 +151,7 @@ ncpin status ~/Nextcloud/Film.mp4       # aktuellen Zustand zeigen
 ncpin doctor                            # Client/Transport/Sync-Ordner prüfen
 
 ncpin local --wait ~/Nextcloud/Film.mp4 # blockiert, bis Zustand erreicht
+ncpin local --open-with-nextcloud ~/Nextcloud/Film.mp4 # erlaubt direktes Laden und Öffnen
 ncpin status --json ~/Nextcloud/*.pdf   # JSON je Pfad
 ```
 
@@ -257,12 +262,16 @@ suffix-Modus eingebaut hat ([discovery.cpp](https://github.com/nextcloud/desktop
 - **hydrieren:** `datei.pdf.nextcloud` → `datei.pdf` umbenennen. Vorher verlangt ncpin einen
   virtuellen Journal-Eintrag, dessen Inode und mtime zum 1-Byte-Platzhalter passen. Bei einem
   veralteten Inode würde der Client statt des Downloadwunsches eine Konfliktkopie erkennen; ncpin
-  lehnt den Rename deshalb ab;
+  lehnt die Umbenennung deshalb ab. Für genau eine Datei erlaubt `local --open-with-nextcloud`
+  in diesem Fall die Übergabe an den Nextcloud-Dokumenthandler. Dieser kann die Datei nach dem
+  Download öffnen;
 - **dehydrieren:** `datei.pdf` → `datei.pdf.nextcloud` umbenennen — der Client ersetzt den Inhalt
   durch einen 1-Byte-Platzhalter. Die Engine akzeptiert das nur, wenn Größe und mtime noch zum
   Sync-Journal passen; ncpin prüft das deshalb **vorher** (gegen einen APFS-Klon des Journals, da
   der laufende Client die SQLite-Datei exklusiv sperrt) und lehnt mit klarem Fehler ab, statt eine
-  still ignorierte Umbenennung zu hinterlassen;
+  still ignorierte Umbenennung zu hinterlassen. Eine Suffixdatei mit vollem Inhalt gilt bei einem
+  erneuten Freigabeauftrag als bereits beauftragt, wenn Inode, Größe und Änderungszeit mit der
+  regulären Datei im Journal übereinstimmen. `--wait` wartet weiter auf den 1-Byte-Platzhalter;
 - **Zustand:** direkt aus dem Dateisystem — ein Platzhalter ist `<name>.nextcloud` mit exakt
   1 Byte (dieselbe Heuristik verwendet die Engine selbst);
 - **Syncwurzeln:** aus der `nextcloud.cfg` des Clients (Ordner mit `virtualFilesMode=suffix`);

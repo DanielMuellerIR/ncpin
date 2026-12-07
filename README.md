@@ -67,6 +67,8 @@ backup and reports its path instead of overwriting the changed target.
 `./install.sh --uninstall` removes only artifacts with the matching ncpin ownership marker or the
 exact ncpin symlink.
 
+Version 1.3.16 (2026-12-07) lets “Lokal halten” hand a single file with stale placeholder metadata to Nextcloud for download. “Speicher freigeben” uses the sync journal to recognize a file that has already been renamed and still holds its full contents while the request is pending.
+
 Version 1.3.15 (2026-11-12) preserves replaced staging artifacts during cleanup and supports staging with modern Python versions.
 
 Version 1.3.14 (2026-11-10) makes the two apps confirm that the pin request was submitted, then lets Nextcloud continue in the background. The apps no longer wait for downloads to finish or report a wait timeout while synchronization continues. Validation and submission errors are still shown; the CLI retains `--wait`.
@@ -122,6 +124,8 @@ through another `./install.sh` run.
 
 The apps validate and submit the request, then confirm the handoff. Nextcloud completes downloads or storage release in the background. To wait for the final state explicitly, use the CLI with `--wait`.
 
+When a single `.nextcloud` file has a stale sync-journal entry, “Lokal halten” offers **Mit Nextcloud laden** (Download with Nextcloud). After you confirm, the client downloads the file and may open it in your default app. To change the availability of an entire folder, use the folder’s Availability menu in Nextcloud settings.
+
 - Auto-detected; controlled via `NCPIN_SIGN_ID`, `NOTARY_PROFILE` or the older `NCPIN_NOTARY_PROFILE` (an
   `xcrun notarytool store-credentials` profile), and `NCPIN_NOTARIZE=0` (intentionally sign only,
   e.g. offline).
@@ -144,6 +148,7 @@ ncpin status ~/Nextcloud/Movie.mp4      # show current state
 ncpin doctor                            # check client / transport / sync folders
 
 ncpin local --wait ~/Nextcloud/Movie.mp4 # block until the state is reached
+ncpin local --open-with-nextcloud ~/Nextcloud/Movie.mp4 # allow Nextcloud to download and open
 ncpin status --json ~/Nextcloud/*.pdf    # JSON per path
 ```
 
@@ -251,12 +256,15 @@ for suffix mode ([discovery.cpp](https://github.com/nextcloud/desktop/blob/stabl
 - **hydrate:** rename `file.pdf.nextcloud` → `file.pdf`. Before the rename, ncpin requires a
   virtual journal record whose inode and mtime match the 1-byte placeholder. A stale inode would
   make the client create a conflict copy instead of recognizing the download request, so ncpin
-  rejects it;
+  rejects the rename. For a single file, `local --open-with-nextcloud` allows handoff to
+  Nextcloud's document handler in this case. It may open the file after downloading it;
 - **dehydrate:** rename `file.pdf` → `file.pdf.nextcloud` — the client replaces the content with
   a 1-byte placeholder. The engine only accepts this if size and mtime still match its sync
   journal, so ncpin verifies that **first** (against an APFS clone of the journal, since the
   running client keeps the SQLite locked) and refuses with a clear error instead of leaving a
-  silently ignored rename behind;
+  silently ignored rename behind. A repeated request recognizes a full-content file with
+  the suffix as already submitted if its inode, size and modification time match the regular
+  file in the journal. `--wait` still waits for the 1-byte placeholder;
 - **state:** read directly from the filesystem — a placeholder is `<name>.nextcloud` with exactly
   1 byte (the same heuristic the engine itself uses);
 - **sync roots:** taken from the client's `nextcloud.cfg` (folders with `virtualFilesMode=suffix`);

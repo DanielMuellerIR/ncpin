@@ -50,6 +50,53 @@ class AppActionTests(unittest.TestCase):
                     self.assertEqual(json.loads(recorded.read_text()), [action] + paths)
                     recorded.unlink()
 
+    def test_compiled_local_handler_retries_only_after_confirmation(self):
+        source = (REPO / 'apps/ncpin-app.applescript.tmpl').read_text()
+        source = source.replace('@@ACTION@@', 'local').replace('@@LABEL@@', 'Lokal halten')
+        with tempfile.TemporaryDirectory(prefix='ncpin-app-recovery-') as tmp:
+            root = Path(tmp)
+            calls = root / 'calls.jsonl'
+            cli = root / 'ncpin'
+            cli.write_text(
+                'import json, sys\n'
+                'args = sys.argv[1:]\n'
+                'with open(%r, "a") as log:\n' % str(calls) +
+                '    log.write(json.dumps(args) + "\\n")\n'
+                'if "--json" in args:\n'
+                '    print(json.dumps([{"error_code": "stale_placeholder_inode",'
+                ' "path": args[-1] + ".nextcloud", "error": "Inode mismatch"}]))\n'
+                '    sys.exit(1)\n')
+            for name, body in (
+                ('ncpinPath()', 'return ' + json.dumps(str(cli))),
+                ('confirmNextcloudDownload(filePath)',
+                 'return filePath ends with "Öffnen.mp4.nextcloud"'),
+                ('showPinError(errMsg)', 'error errMsg'),
+            ):
+                handler = name.split('(')[0]
+                start = source.index('on ' + name)
+                end = source.index('end ' + handler, start)
+                source = source[:start] + 'on ' + name + '\n' + body + '\n' + source[end:]
+            compiled = root / 'local.scpt'
+            subprocess.run(
+                ['/usr/bin/osacompile', '-o', str(compiled)], input=source, text=True,
+                check=True, capture_output=True, timeout=15)
+            driver = root / 'driver.applescript'
+            driver.write_text(
+                'on run argv\nset appScript to load script POSIX file (item 1 of argv)\n'
+                'tell appScript to runNcpin({item 2 of argv})\n'
+                'tell appScript to runNcpin({item 3 of argv})\nend run\n')
+            accepted = str(root / "O'Brien Öffnen.mp4")
+            cancelled = str(root / 'Abbrechen.mp4')
+            result = subprocess.run(
+                ['/usr/bin/osascript', str(driver), str(compiled), accepted, cancelled],
+                capture_output=True, text=True, timeout=12)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()], [
+                ['local', '--json', accepted],
+                ['local', '--open-with-nextcloud', accepted],
+                ['local', '--json', cancelled],
+            ])
+
 
 if __name__ == '__main__':
     unittest.main()

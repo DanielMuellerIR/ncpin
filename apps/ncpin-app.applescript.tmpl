@@ -14,6 +14,9 @@
 --      So braucht man kein Drag&Drop und riskiert nicht, beim Verfehlen des Icons
 --      versehentlich einen Ordner zu verschieben.
 --
+use framework "Foundation"
+use scripting additions
+
 property ncAction : "@@ACTION@@"   -- "local" oder "online"
 property ncLabel : "@@LABEL@@"     -- Anzeigetext für Meldungen
 
@@ -47,20 +50,72 @@ on runNcpin(posixPaths)
 	-- Die App bestätigt den Auftrag, nicht den fertigen Download. --wait würde
 	-- große Downloads blockierend abwarten und trotz laufendem Sync Fehler melden.
 	-- System-Python und -B erhalten die versiegelte, portable Bundle-Kopie.
-	set cmd to "/usr/bin/python3 -B " & quoted form of ncpin & " " & ncAction & argline
+	set commandPrefix to "/usr/bin/python3 -B " & quoted form of ncpin & " " & ncAction
+	set objectCount to count of posixPaths
+	set singleDownload to ncAction is "local" and objectCount is 1
+	set options to ""
+	if singleDownload then set options to " --json"
 	try
-		set out to do shell script cmd
-		set objectCount to count of posixPaths
-		if objectCount is 1 then
-			set objectLabel to "Objekt"
-		else
-			set objectLabel to "Objekte"
+		do shell script (commandPrefix & options & argline)
+	on error errMsg
+		if singleDownload then
+			set pinError to my parsePinError(errMsg)
+			if pinError is not missing value then
+				set errorCode to item 1 of pinError
+				set errorPath to item 2 of pinError
+				if errorCode is "stale_placeholder_inode" then
+					if not my confirmNextcloudDownload(errorPath) then return
+					try
+						do shell script (commandPrefix & " --open-with-nextcloud" & argline)
+					on error retryError
+						my showPinError(retryError)
+						return
+					end try
+					my notifySubmitted(objectCount)
+					return
+				end if
+				set errMsg to errorPath & return & return & (item 3 of pinError)
+			end if
 		end if
-		display notification (ncLabel & ": " & objectCount & " " & objectLabel & " beauftragt. Nextcloud arbeitet im Hintergrund weiter.") with title "Nextcloud"
-	on error errMsg number errNum
-		display dialog "ncpin-Fehler (" & errNum & "):" & return & errMsg buttons {"OK"} default button "OK" with icon stop
+		my showPinError(errMsg)
+		return
 	end try
+	my notifySubmitted(objectCount)
 end runNcpin
+
+-- Einzelne Downloads liefern im Fehlerfall JSON. Globale Fehler wie ein
+-- fehlender Client kommen weiterhin als Klartext.
+on parsePinError(errMsg)
+	try
+		set jsonData to (current application's NSString's stringWithString:errMsg)'s dataUsingEncoding:(current application's NSUTF8StringEncoding)
+		set jsonRows to current application's NSJSONSerialization's JSONObjectWithData:jsonData options:0 |error|:(missing value)
+		set recordData to jsonRows's firstObject()
+		set errorCode to recordData's objectForKey:"error_code"
+		if errorCode is missing value then set errorCode to ""
+		return {errorCode as text, (recordData's objectForKey:"path") as text, (recordData's objectForKey:"error") as text}
+	on error
+		return missing value
+	end try
+end parsePinError
+
+on confirmNextcloudDownload(filePath)
+	try
+		display dialog "Der Platzhalter stimmt nicht mehr mit Nextclouds Sync-Journal überein. Nextcloud kann die Datei direkt herunterladen und danach öffnen." & return & return & filePath with title ncLabel buttons {"Abbrechen", "Mit Nextcloud laden"} default button "Mit Nextcloud laden" cancel button "Abbrechen" with icon caution
+		return true
+	on error number -128
+		return false
+	end try
+end confirmNextcloudDownload
+
+on showPinError(errMsg)
+	display dialog errMsg with title ncLabel buttons {"OK"} default button "OK" with icon caution
+end showPinError
+
+on notifySubmitted(objectCount)
+	set objectLabel to "Objekt"
+	if objectCount is not 1 then set objectLabel to "Objekte"
+	display notification (ncLabel & ": " & objectCount & " " & objectLabel & " beauftragt. Nextcloud arbeitet im Hintergrund weiter.") with title "Nextcloud"
+end notifySubmitted
 
 on confirmRecursiveRelease(posixPaths)
 	if ncAction is not "online" then return true

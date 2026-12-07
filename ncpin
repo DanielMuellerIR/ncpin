@@ -421,6 +421,7 @@ def wait_for_state(sock_path, orig_path, target, timeout, roots):
 
 CONFIG_ENV = "NCPIN_CONFIG"      # Config-Pfad für Tests überschreibbar
 PLACEHOLDER_SIZE = 1             # Größe eines dehydrierten Platzhalters (Byte)
+JOURNAL_TYPE_FILE = 0            # CSyncEnums::ItemTypeFile
 JOURNAL_TYPE_VIRTUAL_FILE = 4    # CSyncEnums::ItemTypeVirtualFile
 FOLDER_SCAN_CAP = 512            # Stichproben-Deckel für Ordner-Zustand
 
@@ -804,7 +805,8 @@ def _require_synced(logical, rename_ctx, dirfd=None, name=None):
     entry = _journal_entry_for(logical, rename_ctx)
     if entry is None:
         raise RuntimeError(
-            "nicht im Sync-Journal (noch nicht hochgeladen?) — Dehydrierung abgelehnt")
+            "Dehydrierung abgelehnt: Die Datei fehlt im Sync-Journal. Warte, bis "
+            "Nextcloud die Datei synchronisiert hat, und versuche es erneut.")
     filesize, modtime, _inode, _item_type = entry
     if dirfd is None:
         st = os.stat(logical)
@@ -812,7 +814,20 @@ def _require_synced(logical, rename_ctx, dirfd=None, name=None):
         st = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
     if st.st_size != filesize or int(st.st_mtime) != int(modtime):
         raise RuntimeError(
-            "lokale Änderung noch nicht gesynct — Dehydrierung abgelehnt")
+            "Dehydrierung abgelehnt: Warte, bis Nextcloud die lokale Änderung "
+            "synchronisiert hat, und versuche es erneut.")
+
+
+class StalePlaceholderInode(RuntimeError):
+    """Nur die Inode weicht ab. Nextcloud kann den Platzhalter selbst laden."""
+
+    def __init__(self, placeholder_name, observed, journal_inode):
+        self.placeholder_name = placeholder_name
+        self.observed = observed
+        super().__init__(
+            "Platzhalter-Inode %d stimmt nicht mit Journal-Inode %d überein "
+            "— Hydrierung per Umbenennung abgelehnt"
+            % (observed.st_ino, journal_inode))
 
 
 def _require_hydratable(placeholder, rename_ctx, dirfd, placeholder_name):
@@ -851,9 +866,7 @@ def _require_hydratable(placeholder, rename_ctx, dirfd, placeholder_name):
             "Platzhalter-Änderungszeit stimmt nicht mit dem Sync-Journal "
             "überein — Hydrierung abgelehnt")
     if st.st_ino != inode:
-        raise RuntimeError(
-            "Platzhalter-Inode %d stimmt nicht mit Journal-Inode %d überein "
-            "— Hydrierung abgelehnt" % (st.st_ino, inode))
+        raise StalePlaceholderInode(placeholder_name, st, inode)
 
 
 def _validate_local_pin_at(dirfd, dirpath, logical_name, placeholder_name,
@@ -1052,16 +1065,22 @@ def _validate_online_pin_at(dirfd, dirpath, logical_name, placeholder_name,
         raise RuntimeError(
             "logischer Name und Platzhalter existieren beide — nicht eindeutig")
     if not logical_exists:
-        # Schon online-only — aber nur, wenn der Platzhalter wirklich ein
-        # gültiger 1-Byte-Platzhalter ist. Ein Platzhalter mit anderer Größe
-        # (Vollinhalt = vom Client ignorierter Dehydrierungswunsch, 0 Byte =
-        # Datenmüll) wäre KEIN erledigter Pin-Wunsch -> ehrlicher Fehler.
         if placeholder_exists:
             pst = os.stat(placeholder_name, dir_fd=dirfd, follow_symlinks=False)
-            if pst.st_size != PLACEHOLDER_SIZE:
-                raise RuntimeError(
-                    "Platzhalter %s hat %d statt %d Byte — Zustand unklar"
-                    % (placeholder_name, pst.st_size, PLACEHOLDER_SIZE))
+            if stat.S_ISREG(pst.st_mode) and pst.st_size == PLACEHOLDER_SIZE:
+                return False
+            # Nach einer Umbenennung kann die Suffixdatei noch den vollen Inhalt
+            # tragen. Gleiche Inode, Größe und mtime belegen die umbenannte
+            # Journaldatei. --wait prüft weiterhin den echten 1-Byte-Zustand.
+            entry = _journal_entry_for(logical, rename_ctx)
+            pst = os.stat(placeholder_name, dir_fd=dirfd, follow_symlinks=False)
+            if stat.S_ISREG(pst.st_mode) and (
+                    pst.st_size == PLACEHOLDER_SIZE or entry == (
+                        pst.st_size, int(pst.st_mtime), pst.st_ino, JOURNAL_TYPE_FILE)):
+                return False
+            raise RuntimeError(
+                "Datei %s mit Suffix ist weder ein Platzhalter noch ein "
+                "nachweisbar umbenannter Dateiinhalt — Zustand unklar" % placeholder_name)
         return False
     st = os.stat(logical_name, dir_fd=dirfd, follow_symlinks=False)
     if not stat.S_ISREG(st.st_mode):
@@ -1152,7 +1171,28 @@ def _stored_name_at(dirfd, name):
     return candidates[0]
 
 
-def _rename_pin_file(ondisk, target, rename_ctx, roots):
+def _open_placeholder_with_nextcloud(dirfd, roots, mismatch):
+    """Übergibt einen veralteten Platzhalter an Nextclouds Dokument-Handler."""
+    name = mismatch.placeholder_name
+    logical_name = name[:-len(SUFFIX)]
+    current = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
+    if (not os.path.samestat(current, mismatch.observed)
+            or current.st_ctime_ns != mismatch.observed.st_ctime_ns
+            or _lexists_at(dirfd, logical_name)):
+        raise RuntimeError("Die Datei hat sich geändert. Versuche es erneut.")
+    parent = _assert_dir_unmoved(dirfd, roots)
+    try:
+        subprocess.run(["/usr/bin/open", "-g", "-b", "com.nextcloud.desktopclient",
+                        os.path.join(parent, name)], check=True, timeout=5,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
+        raise RuntimeError("macOS konnte den Platzhalter nicht an Nextcloud übergeben.") from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("macOS hat die Übergabe an Nextcloud nicht rechtzeitig bestätigt. "
+                           "Prüfe zuerst den Status in Nextcloud.") from None
+
+
+def _rename_pin_file(ondisk, target, rename_ctx, roots, open_with_nextcloud=False):
     """Pin-Wunsch für eine einzelne Datei, verankert am Elternverzeichnis."""
     parent = os.path.dirname(ondisk)
     dirfd = _open_checked_dir(parent, roots)
@@ -1162,8 +1202,13 @@ def _rename_pin_file(ondisk, target, rename_ctx, roots):
         # Dateiname kommt vom Aufrufer und kann auf APFS anders geschrieben
         # sein als auf der Platte. Deshalb den gespeicherten Namen nachschlagen.
         stored_name = _stored_name_at(dirfd, os.path.basename(ondisk))
-        _rename_pin_at(dirfd, current_parent, stored_name, target, rename_ctx,
-                       roots)
+        try:
+            _rename_pin_at(dirfd, current_parent, stored_name, target, rename_ctx,
+                           roots)
+        except StalePlaceholderInode as mismatch:
+            if not open_with_nextcloud or SUFFIX != ".nextcloud":
+                raise
+            _open_placeholder_with_nextcloud(dirfd, roots, mismatch)
     finally:
         os.close(dirfd)
 
@@ -1228,12 +1273,11 @@ def _rename_pin_tree(dirfd, dirpath, target, rename_ctx, roots, skipped, counted
             skipped.append("%s: %s" % (name, exc.strerror or exc))
 
 
-def rename_do_action(ondisk, target, rename_ctx, roots):
+def rename_do_action(ondisk, target, rename_ctx, roots, open_with_nextcloud=False):
     """Pendant zu do_action() für den Rename-Transport.
 
-    Ordner werden von ncpin selbst rekursiv abgearbeitet (der Client machte
-    das früher serverseitig des Sockets). Einzelne nicht dehydrierbare Dateien
-    überspringen die Schleife; am Ende wird das als ein Fehler gemeldet.
+    Ordner werden vor der ersten Umbenennung vollständig geprüft. Bei einer
+    Einzeldatei kann der Aufrufer Nextclouds Dokument-Handler freigeben.
     """
     ondisk = checked_path(ondisk, roots)
     if not client_process_running():
@@ -1241,6 +1285,8 @@ def rename_do_action(ondisk, target, rename_ctx, roots):
             "Nextcloud-Client läuft nicht — Pin-Wunsch würde erst beim "
             "nächsten Start verarbeitet")
     if os.path.isdir(ondisk):
+        if open_with_nextcloud:
+            raise RuntimeError("Direktes Laden mit Nextcloud ist für genau eine Datei verfügbar.")
         # Wurzel des Teilbaums symlinkfrei öffnen: Ab hier arbeitet die
         # Rekursion nur noch relativ zu geöffneten Verzeichnissen weiter.
         dirfd = _open_checked_dir(ondisk, roots)
@@ -1257,11 +1303,13 @@ def rename_do_action(ondisk, target, rename_ctx, roots):
                 dirfd, ondisk, target, rename_ctx, roots,
                 preflight_skipped, preflight_counted, validate_only=True)
             if preflight_skipped:
+                hint = ("\nFür einen gesamten Ordner kannst du in den Nextcloud-Einstellungen "
+                        "am Ordner das Menü „Verfügbarkeit“ verwenden." if target == "local" else "")
                 raise RuntimeError(
                     "%d von %d Datei(en) vor dem ersten Rename abgelehnt — "
-                    "z.B.: %s"
+                    "z.B.: %s%s"
                     % (len(preflight_skipped), preflight_counted[0],
-                       preflight_skipped[0]))
+                       preflight_skipped[0], hint))
 
             skipped = []
             counted = [0]
@@ -1275,7 +1323,7 @@ def rename_do_action(ondisk, target, rename_ctx, roots):
         if counted[0] == 0:
             raise RuntimeError("keine regulären Dateien im Ordner gefunden")
         return
-    _rename_pin_file(ondisk, target, rename_ctx, roots)
+    _rename_pin_file(ondisk, target, rename_ctx, roots, open_with_nextcloud)
 
 
 def rename_wait_for_state(orig_path, target, timeout, roots):
@@ -1467,7 +1515,7 @@ def emit(results, as_json, quiet):
 
 
 COMMANDS = ("local", "online", "toggle", "status", "doctor", "list")
-FLAG_OPTIONS = ("--json", "-q", "--quiet", "--wait")
+FLAG_OPTIONS = ("--json", "-q", "--quiet", "--wait", "--open-with-nextcloud")
 VALUE_OPTIONS = ("--timeout", "--socket")
 
 
@@ -1595,9 +1643,9 @@ def build_parser():
                "  ncpin doctor                             # Client/Socket prüfen",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("--version", action="version", version="ncpin 1.3.15")
+    ap.add_argument("--version", action="version", version="ncpin 1.3.16")
     ap.set_defaults(paths=[], json=False, quiet=False, socket=None,
-                    wait=False, timeout=30.0)
+                    wait=False, timeout=30.0, open_with_nextcloud=False)
     subparsers = ap.add_subparsers(dest="command", required=True)
 
     for command in ("local", "online", "toggle"):
@@ -1605,6 +1653,11 @@ def build_parser():
         add_output_options(command_parser)
         command_parser.add_argument("--wait", action="store_true",
                                     help="bis zum Zielzustand warten")
+        if command == "local":
+            command_parser.add_argument(
+                "--open-with-nextcloud", action="store_true",
+                help="eine .nextcloud-Datei bei abweichender Inode direkt mit Nextcloud laden "
+                     "(Nextcloud kann die Datei danach öffnen)")
         command_parser.add_argument(
             "--timeout", type=positive_finite_timeout, default=30.0, metavar="SEK",
             help="Positive, endliche Wartezeit für --wait (Standard: 30 Sekunden)")
@@ -1631,6 +1684,8 @@ def build_parser():
 def main(argv):
     ap = build_parser()
     args = ap.parse_args(normalize_cli_argv(argv))
+    if args.open_with_nextcloud and len(args.paths) != 1:
+        ap.error("--open-with-nextcloud verlangt genau einen Dateipfad")
 
     # Transportwahl: zuerst die klassische Socket-API (Client bis v33), sonst
     # der Rename-Transport (Client v34+). Ein explizit gesetzter Socket
@@ -1810,7 +1865,8 @@ def main(argv):
             if transport == "socket":
                 do_action(sock, ondisk, target, roots)
             else:
-                rename_do_action(ondisk, target, rename_ctx, roots)
+                rename_do_action(ondisk, target, rename_ctx, roots,
+                                 open_with_nextcloud=args.open_with_nextcloud)
             rec = {"path": ondisk, "op": args.command, "target": target}
 
             if args.wait:
@@ -1832,8 +1888,10 @@ def main(argv):
         except RuntimeError as e:
             # Rename-Transport lehnt ab (nicht gesynct, Client fehlt, Journal
             # unlesbar): ehrlicher Laufzeitfehler je Pfad, weiter geht's.
-            results.append({"path": ondisk, "op": args.command,
-                            "error": str(e)})
+            rec = {"path": ondisk, "op": args.command, "error": str(e)}
+            if isinstance(e, StalePlaceholderInode) and SUFFIX == ".nextcloud":
+                rec["error_code"] = "stale_placeholder_inode"
+            results.append(rec)
             exit_code = merge_exit_code(exit_code, 1)
         except OSError as e:
             # Verbindungs-/Dateisystemfehler waehrend der Verarbeitung: sauberen

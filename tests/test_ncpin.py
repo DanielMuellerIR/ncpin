@@ -733,6 +733,31 @@ class RenameTransportTests(unittest.TestCase):
 
         self.assertEqual(rc, 1)
         self.assertIn("Journal-Inode", json.loads(out)[0]["error"])
+        self.assertEqual(json.loads(out)[0]["error_code"], "stale_placeholder_inode")
+        self.assertTrue(os.path.exists(placeholder))
+        self.assertFalse(os.path.exists(logical))
+
+    def test_explicit_download_hands_stale_placeholder_to_nextcloud(self):
+        logical = os.path.join(self.root, "Film O'Brien.mp4")
+        placeholder = self.make_placeholder(
+            os.path.basename(logical), journal_inode=0)
+        run = self.ncpin.subprocess.run
+        open_calls = []
+
+        def capture_open(cmd, **kwargs):
+            if cmd[0] == "/usr/bin/open":
+                open_calls.append(cmd)
+                return self.ncpin.subprocess.CompletedProcess(cmd, 0)
+            return run(cmd, **kwargs)
+
+        with mock.patch.object(self.ncpin.subprocess, "run", side_effect=capture_open):
+            self.assertEqual(self.run_cli("local", self.root, "--open-with-nextcloud")[0], 1)
+            self.assertEqual(self.run_cli("local", "--open-with-nextcloud", logical)[0], 0)
+
+        self.assertEqual(open_calls, [
+            ["/usr/bin/open", "-g", "-b", "com.nextcloud.desktopclient",
+             os.path.realpath(placeholder)]
+        ])
         self.assertTrue(os.path.exists(placeholder))
         self.assertFalse(os.path.exists(logical))
 
@@ -744,7 +769,7 @@ class RenameTransportTests(unittest.TestCase):
                          st.st_ino, item_type=4)
         logical = os.path.join(self.root, "stale-mtime.mp4")
 
-        rc, out, _err = self.run_cli("local", "--json", logical)
+        rc, out, _err = self.run_cli("local", "--json", "--open-with-nextcloud", logical)
 
         self.assertEqual(rc, 1)
         self.assertIn("Änderungszeit", json.loads(out)[0]["error"])
@@ -903,8 +928,7 @@ class RenameTransportTests(unittest.TestCase):
         self.assertEqual(json.loads(out)[0]["state"], "unknown")
 
     def test_online_with_full_content_placeholder_is_an_error(self):
-        # Platzhalter mit Vollinhalt = vom Client ignorierter Dehydrierungs-
-        # wunsch. "online" darauf darf nicht mit Exit 0 Erfolg vortaeuschen.
+        # Vollinhalt ohne passende Journaldatei belegt keinen laufenden Auftrag.
         stale = os.path.join(self.root, "haengt.txt") + self.ncpin.SUFFIX
         with open(stale, "wb") as handle:
             handle.write(b"voller inhalt")
@@ -915,6 +939,20 @@ class RenameTransportTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("Zustand unklar", json.loads(out)[0]["error"])
         self.assertTrue(os.path.exists(stale))
+
+    def test_online_retry_accepts_pending_release_but_wait_still_requires_placeholder(self):
+        logical = self.make_file("wiederholung.txt", b"voller inhalt")
+        placeholder = logical + self.ncpin.SUFFIX
+        self.assertEqual(self.run_cli("online", logical)[0], 0)
+        self.assertEqual(self.run_cli("online", logical)[0], 0)
+
+        rc, out, _err = self.run_cli(
+            "online", "--json", "--wait", "--timeout", "0.05", logical)
+
+        self.assertEqual(rc, 1)
+        self.assertFalse(json.loads(out)[0]["reached"])
+        with open(placeholder, "rb") as handle:
+            self.assertEqual(handle.read(), b"voller inhalt")
 
     def test_folder_state_exact_ignores_scan_cap_and_unknown_children(self):
         # Stichprobe (exact=False) darf am Deckel abbrechen; die
@@ -1468,7 +1506,7 @@ class RenameTransportTests(unittest.TestCase):
             rc, out, _err = self.run_cli("online", "--json", logical)
 
         self.assertEqual(rc, 1)
-        self.assertIn("noch nicht gesynct", json.loads(out)[0]["error"])
+        self.assertIn("Warte, bis Nextcloud die lokale Änderung", json.loads(out)[0]["error"])
         self.assertTrue(os.path.exists(logical))
         self.assertFalse(os.path.exists(logical + self.ncpin.SUFFIX))
 

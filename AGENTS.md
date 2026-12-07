@@ -75,12 +75,20 @@ Dehydrierung. Verträge dieses Transports:
   veralteten Journal-Inode erzeugt sie sonst eine Konfliktkopie. ncpin prüft
   diese Werte vor jedem Hydrier-Rename; Ordner werden vollständig vorgeprüft,
   bevor die erste Datei umbenannt wird. Nie ungeprüft hydrieren.
+- Weicht bei genau einem regulären `.nextcloud`-Platzhalter ausschließlich die
+  Inode ab, kann `local --open-with-nextcloud` die Datei nach erneuter
+  Pfadprüfung an den Nextcloud-Dokumenthandler übergeben. „Lokal halten“ fragt
+  dafür nach Bestätigung, weil Nextcloud die heruntergeladene Datei öffnen
+  kann. Der Dokumenthandler ist ausschließlich für Einzeldateien gedacht.
 - Die Engine akzeptiert eine Dehydrierungs-Umbenennung nur, wenn Größe und
   mtime zum Sync-Journal passen, und ignoriert sie sonst still. ncpin prüft
   das vorher gegen einen APFS-Klon des Journals (`cp -c`; der laufende Client
   sperrt die SQLite mit `locking_mode=EXCLUSIVE`, Direktlesen scheitert) und
   lehnt sonst mit klarem Fehler ab; Ordner werden auch hier vollständig
   vorgeprüft, bevor die erste Datei umbenannt wird. Nie ungeprüft umbenennen.
+- Eine bereits umbenannte Datei mit vollem Inhalt gilt bei einem Wiederholungs-
+  auftrag als eingereicht, wenn Größe, mtime und Inode zum regulären Eintrag
+  unter dem logischen Namen passen. `--wait` verlangt den Endzustand.
 - Zwischen Journalprüfung und Rename vergeht Zeit (Journal-Klon). Der
   Verzeichnis-Deskriptor hängt an der Inode, nicht am Pfad: `_assert_dir_unmoved`
   läuft deshalb unmittelbar vor **jedem** `_rename_excl_at` erneut, nicht nur
