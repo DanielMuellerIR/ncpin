@@ -105,6 +105,14 @@ def _contains(parent, child):
     return os.path.commonpath([parent, child]) == parent
 
 
+def _entry_identity(path):
+    try:
+        status = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    return status.st_dev, status.st_ino
+
+
 def stage_artifacts(destination, protected, installed, sources):
     """Kopiert relativ zum fest geöffneten Stage-Verzeichnis.
 
@@ -148,9 +156,10 @@ def stage_artifacts(destination, protected, installed, sources):
 
     def remove_checked(path, expected):
         validate()
-        if not os.path.lexists(path):
+        actual = _entry_identity(path)
+        if actual is None:
             return
-        if expected is None or not os.path.samestat(expected, os.lstat(path)):
+        if actual != expected:
             raise RuntimeError("Zwischenstand wurde ersetzt; erhalten unter %s" %
                                os.path.join(_directory_path(fd), path))
         # Der öffentliche Stage-Name kann nach der Prüfung ausgetauscht werden.
@@ -162,7 +171,7 @@ def stage_artifacts(destination, protected, installed, sources):
         except BaseException:
             os.rmdir(cleanup)
             raise
-        if not os.path.samestat(expected, os.lstat(claimed)):
+        if _entry_identity(claimed) != expected:
             raise RuntimeError("Zwischenstand wurde ersetzt; erhalten unter %s" %
                                os.path.join(_directory_path(fd), claimed))
         if os.path.islink(claimed) or not os.path.isdir(claimed):
@@ -173,48 +182,76 @@ def stage_artifacts(destination, protected, installed, sources):
 
     try:
         os.fchdir(fd)
-        for source, name in zip(sources, names):
-            validate()
-            holding = os.path.join(".", os.path.basename(tempfile.mkdtemp(prefix=".ncpin-build-", dir=".")))
-            holding_identity = os.lstat(holding)
-            artifact = os.path.join(holding, "artifact")
-            pending = holding + "-artifact"
-            new_identity = None
-            try:
-                # ditto schreibt nur in einen neuen privaten Baum, niemals in ein
-                # vorhandenes Bundle oder einen nachträglich eingesetzten Symlink.
-                validate()
-                subprocess.run(["/usr/bin/ditto", source, artifact], check=True)
-                validate()
-                new_identity = os.lstat(artifact)
-                _renamex(artifact, pending, RENAME_EXCL)
-                remove_checked(holding, holding_identity)
-                validate()
-                target = os.path.join(".", name)
-                old_identity = os.lstat(target) if os.path.lexists(target) else None
-                atomic_replace(pending, target)
-                remove_checked(pending, old_identity)
-            except BaseException as exc:
-                problems = []
-                for path, expected in ((holding, holding_identity), (pending, new_identity)):
-                    try:
-                        if not os.path.lexists(path):
-                            continue
-                        # Nach dem Swap gehört der Zwischenstand nicht mehr zum
-                        # Neubau. Bei Fehlern bleibt er für die Wiederherstellung.
-                        if path == pending and (expected is None or not os.path.samestat(
-                                expected, os.lstat(path))):
-                            raise RuntimeError("Altstand erhalten unter %s" %
-                                               os.path.join(_directory_path(fd), path))
-                        remove_checked(path, expected)
-                    except BaseException as cleanup_error:
-                        problems.append("%s (Pfad: %s)" %
-                                        (cleanup_error, os.path.join(_directory_path(fd), path)))
-                if problems:
-                    raise RuntimeError("%s; %s" % (exc, "; ".join(problems))) from exc
-                raise
-
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("In dieses Stage-Verzeichnis wird bereits gebaut: %s" % original) from None
         validate()
+        holding = tempfile.mkdtemp(prefix=".ncpin-build-", dir=".")
+        holding_identity = _entry_identity(holding)
+
+        def validate_holding():
+            validate()
+            if _entry_identity(holding) != holding_identity:
+                raise RuntimeError("Stage-Zwischenordner wurde ersetzt")
+
+        prepared, exchanges = [], []
+        try:
+            for source, name in zip(sources, names):
+                validate_holding()
+                artifact = os.path.join(holding, name)
+                # Alle vier Kopien entstehen vor dem ersten Austausch.
+                subprocess.run(["/usr/bin/ditto", source, artifact], check=True)
+                validate_holding()
+                new_identity = _entry_identity(artifact)
+                if new_identity is None:
+                    raise RuntimeError("Staging-Kopie fehlt: %s" % name)
+                prepared.append((artifact, name, new_identity))
+
+            for artifact, target, new_identity in prepared:
+                validate_holding()
+                if _entry_identity(artifact) != new_identity:
+                    raise RuntimeError("Staging-Kopie wurde ersetzt: %s" % target)
+                old_identity = _entry_identity(target)
+                exchanges.append((artifact, target, new_identity, old_identity))
+                _renamex(artifact, target, RENAME_EXCL if old_identity is None else RENAME_SWAP)
+                if _entry_identity(target) != new_identity or _entry_identity(artifact) != old_identity:
+                    raise RuntimeError("Staging-Ziel wurde ausgetauscht: %s" % target)
+            validate_holding()
+        except BaseException as failure:
+            problems = []
+            for artifact, target, new_identity, old_identity in reversed(exchanges):
+                try:
+                    validate_holding()
+                    if _entry_identity(artifact) == new_identity:
+                        continue  # Der Austausch dieses Paars fand nicht statt.
+                    if _entry_identity(target) != new_identity or _entry_identity(artifact) != old_identity:
+                        raise RuntimeError("Staging-Ziel oder Zwischenstand wurde ersetzt: %s" % target)
+                    _renamex(target, artifact, RENAME_EXCL if old_identity is None else RENAME_SWAP)
+                    if _entry_identity(target) != old_identity or _entry_identity(artifact) != new_identity:
+                        raise RuntimeError("Staging-Ziel nach Rücktausch verändert: %s" % target)
+                except BaseException as cleanup_error:
+                    problems.append(str(cleanup_error))
+            if not problems:
+                try:
+                    remove_checked(holding, holding_identity)
+                except BaseException as cleanup_error:
+                    problems.append(str(cleanup_error))
+            if problems:
+                try:
+                    recovery_path = os.path.join(_directory_path(fd), holding)
+                except OSError:
+                    recovery_path = os.path.join(original, holding)
+                raise RuntimeError("%s; Wiederherstellung unvollständig, Zwischenstand prüfen unter %s: %s" %
+                                   (failure, recovery_path, "; ".join(problems))) from failure
+            raise
+
+        # Der ganze neue Satz ist sichtbar. Erst jetzt sind alte Bundles entbehrlich.
+        for artifact, _, _, old_identity in exchanges:
+            validate_holding()
+            remove_checked(artifact, old_identity)
+        validate_holding()
+        os.rmdir(holding)
     finally:
         os.fchdir(previous)
         os.close(previous)

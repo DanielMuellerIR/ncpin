@@ -40,6 +40,17 @@ for arg in "$@"; do
 	esac
 done
 
+# Beide Images und das Staging gehören einem Release-Lauf. Die Sperrdatei
+# bleibt bestehen, damit Konkurrenten immer dieselbe Datei sperren.
+mkdir -p -- build
+RELEASE_LOCK="build/.ncpin-release.lock"
+: >> "$RELEASE_LOCK"
+zmodload zsh/system
+if ! zsystem flock -t 0 -f RELEASE_LOCK_FD "$RELEASE_LOCK"; then
+	print -u2 -- "FEHLER: Release-Sperre belegt oder nicht verfügbar: $RELEASE_LOCK"
+	exit 2
+fi
+
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 if [ -z "$NOTARY_PROFILE" ]; then
 	NOTARY_PROFILE="$(git config --local --get ncpin.notaryProfile 2>/dev/null || true)"

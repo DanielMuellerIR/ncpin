@@ -71,29 +71,41 @@ class StagingTests(unittest.TestCase):
         self.assert_installation_unchanged()
 
     def test_failure_after_extract_cleans_unpublished_artifact(self):
-        with mock.patch.object(self.helper, "atomic_replace", side_effect=OSError("publish failed")):
+        rename = self.helper._renamex
+
+        def fail_publish(source, destination, flags):
+            if Path(source).parent.name.startswith(".ncpin-build-"):
+                raise OSError("publish failed")
+            return rename(source, destination, flags)
+
+        with mock.patch.object(self.helper, "_renamex", side_effect=fail_publish):
             with self.assertRaisesRegex(OSError, "publish failed"):
                 self.run_stage()
         self.assertEqual(list(self.stage.iterdir()), [])
         self.run_stage()
         self.assert_installation_unchanged()
 
-    def test_failure_after_swap_preserves_and_reports_old_artifact(self):
+    def test_failure_after_swap_restores_old_artifacts(self):
         self.run_stage()
         for source in self.sources:
             (self.stage / Path(source).name / "data").write_text("previous")
-        original = self.helper.atomic_replace
+        original = self.helper._renamex
+        interrupted = False
 
-        def swap_then_fail(*args):
-            original(*args)
-            raise OSError("after swap")
+        def swap_then_fail(source, destination, flags):
+            nonlocal interrupted
+            original(source, destination, flags)
+            if not interrupted and destination == "Speicher freigeben.app":
+                interrupted = True
+                raise OSError("after swap")
 
-        with mock.patch.object(self.helper, "atomic_replace", side_effect=swap_then_fail):
-            with self.assertRaisesRegex(RuntimeError, "Altstand erhalten unter"):
+        with mock.patch.object(self.helper, "_renamex", side_effect=swap_then_fail):
+            with self.assertRaisesRegex(OSError, "after swap"):
                 self.run_stage()
-        preserved = list(self.stage.glob(".ncpin-build-*-artifact"))
-        self.assertEqual(len(preserved), 1)
-        self.assertEqual((preserved[0] / "data").read_text(), "previous")
+        self.assertTrue(interrupted)
+        self.assertFalse(list(self.stage.glob(".ncpin-build-*")))
+        for source in self.sources:
+            self.assertEqual((self.stage / Path(source).name / "data").read_text(), "previous")
         self.assert_installation_unchanged()
 
     def test_interrupted_copy_cleans_partial_tree(self):
@@ -107,17 +119,17 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(list(self.stage.iterdir()), [])
 
     def test_replaced_pending_artifact_is_preserved(self):
-        def replace_pending(source, destination):
+        def replace_pending(source, destination, flags):
             held = Path(source)
             held.rename(self.root / "saved-new")
             held.mkdir()
             (held / "data").write_text("foreign")
             raise OSError("publish failed")
 
-        with mock.patch.object(self.helper, "atomic_replace", side_effect=replace_pending):
-            with self.assertRaisesRegex(RuntimeError, "erhalten unter"):
+        with mock.patch.object(self.helper, "_renamex", side_effect=replace_pending):
+            with self.assertRaisesRegex(RuntimeError, "Zwischenstand prüfen unter"):
                 self.run_stage()
-        preserved = list(self.stage.glob(".ncpin-build-*-artifact"))
+        preserved = list(self.stage.glob(".ncpin-build-*/Lokal halten.app"))
         self.assertEqual(len(preserved), 1)
         self.assertEqual((preserved[0] / "data").read_text(), "foreign")
         self.assert_installation_unchanged()
@@ -129,7 +141,7 @@ class StagingTests(unittest.TestCase):
 
         def replace_before_claim(source, destination, flags):
             nonlocal replaced
-            if (not replaced and str(source).endswith("-artifact")
+            if (not replaced and Path(source).parent.name.startswith(".ncpin-build-")
                     and Path(destination).parent.name.startswith(".ncpin-cleanup-")):
                 replaced = True
                 Path(source).rename(self.root / "saved-original")
@@ -162,15 +174,16 @@ class StagingTests(unittest.TestCase):
         self.assert_installation_unchanged()
 
     def test_stage_swap_between_artifacts_cannot_overwrite_installation(self):
-        original = self.helper.atomic_replace
+        original = self.helper._renamex
 
-        def publish_then_redirect(*args):
-            original(*args)
-            self.stage.rename(self.root / "moved-stage")
-            self.stage.symlink_to(self.installed, target_is_directory=True)
+        def publish_then_redirect(source, destination, flags):
+            original(source, destination, flags)
+            if destination == "Lokal halten.app":
+                self.stage.rename(self.root / "moved-stage")
+                self.stage.symlink_to(self.installed, target_is_directory=True)
 
-        with mock.patch.object(self.helper, "atomic_replace", side_effect=publish_then_redirect):
-            with self.assertRaisesRegex(RuntimeError, "verschoben"):
+        with mock.patch.object(self.helper, "_renamex", side_effect=publish_then_redirect):
+            with self.assertRaisesRegex(RuntimeError, "verschoben.*moved-stage"):
                 self.run_stage()
         self.assert_installation_unchanged()
 

@@ -8,6 +8,7 @@ Alle Zielpfade liegen in einem temporaeren HOME. Die Tests verwenden niemals
 
 import importlib.util
 import os
+from pathlib import Path
 import plistlib
 import shutil
 import subprocess
@@ -17,6 +18,73 @@ from unittest import mock
 
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class StageTransactionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="ncpin-stage-transaction-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.stage = self.root / "stage"
+        self.stage.mkdir()
+        source_dir = self.root / "new"
+        source_dir.mkdir()
+        self.sources = []
+        for name in ("one.app", "two.app", "three.workflow", "four.workflow"):
+            source = source_dir / name
+            source.mkdir()
+            (source / "marker").write_text("new")
+            self.sources.append(source)
+            if name != "two.app":
+                old = self.stage / name
+                old.mkdir()
+                (old / "marker").write_text("old")
+        spec = importlib.util.spec_from_file_location(
+            "ncpin_stage_test_module", Path(REPO, "tools", "atomic_replace.py"))
+        self.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.helper)
+
+    def run_stage(self):
+        self.helper.stage_artifacts(str(self.stage), str(self.root / "protected"), [], self.sources)
+
+    def assert_old_set(self):
+        self.assertEqual({item.name: (item / "marker").read_text() for item in self.stage.iterdir()},
+                         {source.name: "old" for source in self.sources if source.name != "two.app"})
+
+    def test_later_copy_failure_preserves_the_whole_old_set(self):
+        subprocess_run = subprocess.run
+
+        def copy(command, **kwargs):
+            if Path(command[1]).name == "three.workflow":
+                raise subprocess.CalledProcessError(1, command)
+            return subprocess_run(command, **kwargs)
+
+        with mock.patch.object(subprocess, "run", side_effect=copy):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_stage()
+        self.assert_old_set()
+
+    def test_interrupt_after_later_exchange_rolls_back_old_and_new_targets(self):
+        rename = self.helper._renamex
+        interrupted = False
+
+        def replace(source, target, flags):
+            nonlocal interrupted
+            rename(source, target, flags)
+            if target == "three.workflow" and not interrupted:
+                interrupted = True
+                raise KeyboardInterrupt
+
+        with mock.patch.object(self.helper, "_renamex", side_effect=replace):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_stage()
+        self.assertTrue(interrupted)
+        self.assert_old_set()
+
+    def test_success_publishes_all_four_artifacts_and_cleans_up(self):
+        self.run_stage()
+        self.assertEqual({item.name: (item / "marker").read_text() for item in self.stage.iterdir()},
+                         {source.name: "new" for source in self.sources})
 
 
 class InstallerTest(unittest.TestCase):

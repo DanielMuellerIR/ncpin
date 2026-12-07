@@ -117,7 +117,7 @@ def measure(runner, args, runs):
         samples.append({
             "elapsed_ms": round(dt * 1000, 1),
             "rc": rc,
-            "stdout": out.strip(),
+            "stdout": out.removesuffix("\n") if args[0] == "list" else out.strip(),
             "stderr": err.strip(),
         })
     sorted_durations = sorted(durations)
@@ -134,7 +134,7 @@ def measure(runner, args, runs):
     }
 
 
-def validate_measurement(name, measurement):
+def validate_measurement(name, measurement, *, expected_names=None):
     """Prueft jede Wiederholung semantisch, getrennt von der Zeitstatistik."""
     samples = measurement.get("samples") or []
     if not samples:
@@ -159,15 +159,30 @@ def validate_measurement(name, measurement):
         entry_counts = []
         valid = True
         for sample in samples:
-            count = len([line for line in sample.get("stdout", "").splitlines() if line])
-            sample["entries"] = count
-            entry_counts.append(count)
-            if sample.get("rc") != 0 or count == 0:
+            output = sample.get("stdout", "")
+            names = output.split("\n") if output else []
+            sample["entries"] = len(names)
+            entry_counts.append(len(names))
+            if sample.get("rc") != 0 or names != expected_names:
                 valid = False
         measurement["entries_per_run"] = entry_counts
         measurement["entries"] = min(entry_counts)
         return valid
     return all(sample.get("rc") == 0 for sample in samples)
+
+
+def expected_picker_names(folder):
+    """Liest eine unabhängige Referenz nach dem Vertrag des Finder-Pickers."""
+    names = []
+    with os.scandir(folder) as listing:
+        for item in sorted(listing, key=lambda item: item.name):
+            name = item.name
+            if name.startswith(".") or "\n" in name or "\r" in name:
+                continue
+            if name.endswith(SUFFIX) and item.is_file(follow_symlinks=False):
+                name = name[:-len(SUFFIX)]
+            names.append(name)
+    return list(dict.fromkeys(names))
 
 
 # ---------------------------------------------------------------------------
@@ -629,6 +644,12 @@ def main(argv):
 
     report["sample"] = sample
     report["folder"] = folder
+    try:
+        expected_names = expected_picker_names(folder)
+    except OSError as error:
+        report["error"] = "Referenz für die Ordnerliste nicht lesbar: %s" % error
+        _emit(report, args.json)
+        return 2
 
     # 2) Overhead-Szenarien (kein Netzwerk) — das sind die gegateten Messungen.
     scenarios = [
@@ -646,7 +667,7 @@ def main(argv):
         m["name"] = name
         m["cmd"] = "ncpin " + " ".join(cmd[:1])  # nur das Verb, keine Pfade ins JSON
         m["gated"] = gated
-        correct = validate_measurement(name, m)
+        correct = validate_measurement(name, m, expected_names=expected_names)
         m["correct"] = correct
         if not correct:
             correctness_ok = False

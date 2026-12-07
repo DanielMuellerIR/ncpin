@@ -3,6 +3,7 @@
 """Prüft einen frühen Release-Abbruch ohne Schlüsselbund, Mount oder GUI."""
 
 import os
+import select
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +15,46 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_second_release_leaves_first_runs_intermediate_files_untouched(self):
+        with tempfile.TemporaryDirectory(prefix="ncpin-release-lock-") as temp:
+            root = Path(temp)
+            shutil.copy2(REPO / "release.sh", root / "release.sh")
+            installer = root / "install.sh"
+            installer.write_text('#!/bin/zsh\nprint -r -- first-build-ready\nread -r reply\nexit 1\n')
+            installer.chmod(0o755)
+            fakebin = root / "bin"
+            fakebin.mkdir()
+            xcrun = fakebin / "xcrun"
+            xcrun.write_text("#!/bin/zsh\nexit 0\n")
+            xcrun.chmod(0o755)
+            env = dict(os.environ, PATH=str(fakebin) + ":/usr/bin:/bin", NOTARY_PROFILE="fixture")
+            command = ["/bin/zsh", str(root / "release.sh"), "--no-finder-layout"]
+            with subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as first:
+                try:
+                    # Bytes statt TextIOWrapper: select sieht Zeilen nur ohne Vorpuffer sicher.
+                    pending = b""
+                    while b"first-build-ready\n" not in pending:
+                        self.assertTrue(select.select([first.stdout], [], [], 5)[0])
+                        chunk = os.read(first.stdout.fileno(), 4096)
+                        self.assertTrue(chunk, pending)
+                        pending += chunk
+                    dist = root / "build/dmg"
+                    active = [dist / "ncpin-rw.dmg", dist / "ncpin-unfertig.dmg"]
+                    for image in active:
+                        image.write_bytes(b"first build")
+
+                    second = subprocess.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(second.returncode, 2, second.stderr)
+                    self.assertIn("Release-Sperre", second.stderr)
+                    self.assertEqual([image.read_bytes() for image in active], [b"first build"] * 2)
+                    first.communicate(input=b"stop\n", timeout=5)
+                finally:
+                    if first.poll() is None:
+                        first.kill()
+                        first.communicate()
+
     def run_finalization(self, root):
         source = (REPO / "release.sh").read_text()
         finalization = source[source.index("# Erst jetzt den kanonischen Namen vergeben:"):]

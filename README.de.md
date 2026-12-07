@@ -69,6 +69,8 @@ statt das veränderte Ziel zu überschreiben.
 Der Aufruf `./install.sh --uninstall` entfernt ausschließlich Artefakte mit passendem ncpin-Besitzmarker
 beziehungsweise den exakten ncpin-Symlink.
 
+Version 1.3.17 (2026-12-07) lässt pro Checkout einen Release-Lauf zu, stellt nach einem fehlgeschlagenen Staging-Austausch den bisherigen Bundle-Satz wieder her und vergleicht im Latenztest jede Ordnerliste mit den erwarteten Namen.
+
 Version 1.3.16 (2026-12-07) bietet in „Lokal halten“ für eine einzelne Datei mit veraltetem Platzhalter den direkten Download über Nextcloud an. „Speicher freigeben“ erkennt eine bereits umbenannte, noch vollständige Datei anhand des Sync-Journals als laufenden Auftrag.
 
 Version 1.3.15 (2026-11-12) erhält ausgetauschte Zwischenstände bei der Bereinigung und unterstützt den Stage-Bau mit modernen Python-Versionen.

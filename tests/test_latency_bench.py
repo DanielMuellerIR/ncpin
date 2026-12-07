@@ -85,7 +85,15 @@ class MeasurementTests(unittest.TestCase):
             ]
         }
         self.assertFalse(self.bench.validate_measurement("status-folder", status))
-        self.assertFalse(self.bench.validate_measurement("list-folder", listing))
+        self.assertFalse(self.bench.validate_measurement("list-folder", listing, expected_names=["Datei"]))
+
+    def test_list_rejects_an_unrelated_success_line(self):
+        expected = [" Datei mit Randabstand ", "zweite Datei"]
+        for wrong in ("Diagnose\nzweite Datei", "zweite Datei\nzweite Datei"):
+            with self.subTest(wrong=wrong):
+                listing = {"samples": [{"rc": 0, "stdout": "\n".join(expected)},
+                                       {"rc": 0, "stdout": wrong}]}
+                self.assertFalse(self.bench.validate_measurement("list-folder", listing, expected_names=expected))
 
     def test_mixed_folder_unknown_is_valid_but_unknown_file_is_not(self):
         folder = {
@@ -572,7 +580,8 @@ class FixtureSocketIntegrationTests(unittest.TestCase):
         self.assertIn("NCPIN_SOCKET=", report["interpreter"])
         measurements = {m["name"]: m for m in report["measurements"]}
         self.assertEqual(measurements["status-file"]["state"], "local")
-        self.assertGreaterEqual(measurements["list-folder"]["entries"], 1)
+        self.assertEqual(measurements["list-folder"]["entries"], 1)
+        self.assertEqual(measurements["list-folder"]["samples"][0]["stdout"], "beispiel.txt")
 
 
 if __name__ == "__main__":
