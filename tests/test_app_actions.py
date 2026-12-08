@@ -50,6 +50,43 @@ class AppActionTests(unittest.TestCase):
                     self.assertEqual(json.loads(recorded.read_text()), [action] + paths)
                     recorded.unlink()
 
+    def test_compiled_online_handler_reports_folder_failure(self):
+        source = (REPO / 'apps/ncpin-app.applescript.tmpl').read_text()
+        source = source.replace('@@ACTION@@', 'online').replace('@@LABEL@@', 'Speicher freigeben')
+        with tempfile.TemporaryDirectory(prefix='ncpin-app-online-') as tmp:
+            root = Path(tmp)
+            folder = root / "Ordner O'Brien"
+            folder.mkdir()
+            cli = root / 'ncpin'
+            cli.write_text(
+                'import sys\n'
+                'assert sys.argv[1:] == ["online", %r]\n' % str(folder) +
+                'print("Hinweis: Speicherfreigabe wirkt rekursiv", file=sys.stderr)\n'
+                'print("✗ " + sys.argv[-1] + " — Datei noch nicht synchronisiert")\n'
+                'sys.exit(1)\n')
+            for name, body in (
+                ('ncpinPath()', 'return ' + json.dumps(str(cli))),
+                ('confirmRecursiveRelease(posixPaths)', 'return true'),
+                ('showPinError(errMsg)', 'error errMsg'),
+            ):
+                handler = name.split('(')[0]
+                start = source.index('on ' + name)
+                end = source.index('end ' + handler, start)
+                source = source[:start] + 'on ' + name + '\n' + body + '\n' + source[end:]
+            compiled = root / 'online.scpt'
+            subprocess.run(
+                ['/usr/bin/osacompile', '-o', str(compiled)], input=source, text=True,
+                check=True, capture_output=True, timeout=15)
+            driver = root / 'driver.applescript'
+            driver.write_text(
+                'on run argv\nset appScript to load script POSIX file (item 1 of argv)\n'
+                'tell appScript to runNcpin({item 2 of argv})\nend run\n')
+            result = subprocess.run(
+                ['/usr/bin/osascript', str(driver), str(compiled), str(folder)],
+                capture_output=True, text=True, timeout=12)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(str(folder) + ' — Datei noch nicht synchronisiert', result.stderr)
+
     def test_compiled_local_handler_retries_only_after_confirmation(self):
         source = (REPO / 'apps/ncpin-app.applescript.tmpl').read_text()
         source = source.replace('@@ACTION@@', 'local').replace('@@LABEL@@', 'Lokal halten')

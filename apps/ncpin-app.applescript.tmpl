@@ -55,8 +55,12 @@ on runNcpin(posixPaths)
 	set singleDownload to ncAction is "local" and objectCount is 1
 	set options to ""
 	if singleDownload then set options to " --json"
+	-- Der Rekursionshinweis kommt auf stderr, die Pfadfehler auf stdout.
+	-- do shell script würde bei einem Fehler sonst nur den Hinweis liefern.
+	set outputRedirect to ""
+	if ncAction is "online" then set outputRedirect to " 2>&1"
 	try
-		do shell script (commandPrefix & options & argline)
+		do shell script (commandPrefix & options & argline & outputRedirect)
 	on error errMsg
 		if singleDownload then
 			set pinError to my parsePinError(errMsg)

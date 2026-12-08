@@ -71,6 +71,13 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual([sample["rc"] for sample in measured["samples"]], [1, 0])
         self.assertFalse(self.bench.validate_measurement("status-file", measured))
 
+    def test_measure_list_removes_only_the_last_newline(self):
+        results = [(0.01, 0, " Name \n\n", ""), (0.01, 0, " Endung ", "")]
+        with mock.patch.object(self.bench, "run_ncpin", side_effect=results):
+            measured = self.bench.measure(["runner"], ["list", "/fixture"], 2)
+
+        self.assertEqual([sample["stdout"] for sample in measured["samples"]], [" Name \n", " Endung "])
+
     def test_status_folder_and_list_validate_every_sample(self):
         status = {
             "samples": [

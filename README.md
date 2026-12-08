@@ -67,6 +67,8 @@ backup and reports its path instead of overwriting the changed target.
 `./install.sh --uninstall` removes only artifacts with the matching ncpin ownership marker or the
 exact ncpin symlink.
 
+Version 1.3.18 (2026-12-08) preserves unfamiliar files during failed staging and shows the reason for a folder release failure in the macOS app. The latency benchmark also runs on Python 3.7 and 3.8.
+
 Version 1.3.17 (2026-12-07) runs only one release at a time per checkout, restores the previous set of staged bundles if publishing fails, and checks that every folder listing in the latency benchmark contains the expected names.
 
 Version 1.3.16 (2026-12-07) lets “Lokal halten” hand a single file with stale placeholder metadata to Nextcloud for download. “Speicher freigeben” uses the sync journal to recognize a file that has already been renamed and still holds its full contents while the request is pending.

@@ -25,13 +25,16 @@ class StagingTests(unittest.TestCase):
         self.installed.mkdir()
         self.sources = []
         for name in ("Lokal halten.app", "Speicher freigeben.app"):
-            source = self.root / "sources" / name
-            source.mkdir(parents=True)
-            (source / "data").write_text("new")
+            self.add_source(name)
             target = self.installed / name
             target.mkdir()
             (target / "data").write_text("old")
-            self.sources.append(str(source))
+
+    def add_source(self, name):
+        source = self.root / "sources" / name
+        source.mkdir(parents=True)
+        (source / "data").write_text("new")
+        self.sources.append(str(source))
 
     def tearDown(self):
         self.temp.cleanup()
@@ -58,7 +61,6 @@ class StagingTests(unittest.TestCase):
     def test_failed_copy_cleans_partial_tree_and_retry_succeeds(self):
         def fail_copy(args, **kwargs):
             partial = Path(args[-1])
-            partial.mkdir()
             (partial / "partial").write_text("incomplete")
             raise self.helper.subprocess.CalledProcessError(1, args, stderr="injected ditto failure")
 
@@ -70,11 +72,106 @@ class StagingTests(unittest.TestCase):
         self.assertFalse(list(self.stage.glob(".ncpin-build-*")))
         self.assert_installation_unchanged()
 
+    def test_copy_failure_preserves_an_unregistered_entry(self):
+        def fail_copy(args, **kwargs):
+            partial = Path(args[-1])
+            (partial / "partial").write_text("incomplete")
+            (partial.parent / "unregistered").write_text("preserve")
+            raise self.helper.subprocess.CalledProcessError(1, args)
+
+        with mock.patch.object(self.helper.subprocess, "run", side_effect=fail_copy):
+            with self.assertRaisesRegex(RuntimeError, "Zwischenstand prüfen unter"):
+                self.run_stage()
+        holding, = self.stage.iterdir()
+        self.assertEqual(list(holding.iterdir()), [holding / "unregistered"])
+        self.assertEqual((holding / "unregistered").read_text(), "preserve")
+        self.assert_installation_unchanged()
+
+    def test_cleanup_keeps_an_unpublished_artifact_with_changed_identity(self):
+        entry_identity = self.helper._entry_identity
+        run = self.helper.subprocess.run
+        first_copy = None
+
+        def copy(args, **kwargs):
+            nonlocal first_copy
+            if first_copy is not None:
+                raise self.helper.subprocess.CalledProcessError(1, args)
+            result = run(args, **kwargs)
+            first_copy = args[-1]
+            return result
+
+        def observed_identity(path):
+            identity = entry_identity(path)
+            if path == first_copy and identity is not None:
+                return identity[0], -1
+            return identity
+
+        with mock.patch.object(self.helper.subprocess, "run", side_effect=copy), \
+                mock.patch.object(self.helper, "_entry_identity", side_effect=observed_identity):
+            with self.assertRaisesRegex(RuntimeError, "Zwischenstand wurde ersetzt"):
+                self.run_stage()
+        holding, = self.stage.iterdir()
+        preserved, = holding.iterdir()
+        self.assertEqual(preserved.name, Path(self.sources[0]).name)
+        self.assertEqual((preserved / "data").read_text(), "new")
+        self.assert_installation_unchanged()
+
+    def prepare_four_artifacts(self):
+        self.add_source("three.workflow")
+        self.add_source("four.workflow")
+        self.stage.mkdir()
+        old_names = [Path(source).name for index, source in enumerate(self.sources) if index != 1]
+        for name in old_names:
+            old = self.stage / name
+            old.mkdir()
+            (old / "data").write_text("old")
+        return {name: "old" for name in old_names}
+
+    def staged_contents(self):
+        return {item.name: (item / "data").read_text() for item in self.stage.iterdir()}
+
+    def test_later_copy_failure_preserves_the_whole_old_set(self):
+        old = self.prepare_four_artifacts()
+        run = self.helper.subprocess.run
+
+        def copy(command, **kwargs):
+            if Path(command[1]).name == "three.workflow":
+                raise self.helper.subprocess.CalledProcessError(1, command)
+            return run(command, **kwargs)
+
+        with mock.patch.object(self.helper.subprocess, "run", side_effect=copy):
+            with self.assertRaises(self.helper.subprocess.CalledProcessError):
+                self.run_stage()
+        self.assertEqual(self.staged_contents(), old)
+
+    def test_interrupt_after_later_exchange_rolls_back_old_and_new_targets(self):
+        old = self.prepare_four_artifacts()
+        rename = self.helper._renamex
+        interrupted = False
+
+        def replace(source, target, flags):
+            nonlocal interrupted
+            rename(source, target, flags)
+            if target == "three.workflow" and not interrupted:
+                interrupted = True
+                raise KeyboardInterrupt
+
+        with mock.patch.object(self.helper, "_renamex", side_effect=replace):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_stage()
+        self.assertTrue(interrupted)
+        self.assertEqual(self.staged_contents(), old)
+
+    def test_success_publishes_all_four_artifacts_and_cleans_up(self):
+        self.prepare_four_artifacts()
+        self.run_stage()
+        self.assertEqual(self.staged_contents(), {Path(source).name: "new" for source in self.sources})
+
     def test_failure_after_extract_cleans_unpublished_artifact(self):
         rename = self.helper._renamex
 
         def fail_publish(source, destination, flags):
-            if Path(source).parent.name.startswith(".ncpin-build-"):
+            if Path(destination).parent == Path("."):
                 raise OSError("publish failed")
             return rename(source, destination, flags)
 
@@ -110,7 +207,7 @@ class StagingTests(unittest.TestCase):
 
     def test_interrupted_copy_cleans_partial_tree(self):
         def interrupt(args, **kwargs):
-            Path(args[-1]).mkdir()
+            (Path(args[-1]) / "partial").write_text("incomplete")
             raise SystemExit(143)
 
         with mock.patch.object(self.helper.subprocess, "run", side_effect=interrupt):

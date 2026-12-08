@@ -164,7 +164,8 @@ def stage_artifacts(destination, protected, installed, sources):
                                os.path.join(_directory_path(fd), path))
         # Der öffentliche Stage-Name kann nach der Prüfung ausgetauscht werden.
         # Erst exklusiv in einen privaten Baum übernehmen und dort erneut prüfen.
-        cleanup = tempfile.mkdtemp(prefix=".ncpin-cleanup-", dir=".")
+        # Ab Python 3.12 liefert mkdtemp auch für dir="." einen absoluten Pfad.
+        cleanup = os.path.basename(tempfile.mkdtemp(prefix=".ncpin-cleanup-", dir="."))
         claimed = os.path.join(cleanup, "artifact")
         try:
             _renamex(path, claimed, RENAME_EXCL)
@@ -187,7 +188,7 @@ def stage_artifacts(destination, protected, installed, sources):
         except BlockingIOError:
             raise RuntimeError("In dieses Stage-Verzeichnis wird bereits gebaut: %s" % original) from None
         validate()
-        holding = tempfile.mkdtemp(prefix=".ncpin-build-", dir=".")
+        holding = os.path.basename(tempfile.mkdtemp(prefix=".ncpin-build-", dir="."))
         holding_identity = _entry_identity(holding)
 
         def validate_holding():
@@ -200,13 +201,15 @@ def stage_artifacts(destination, protected, installed, sources):
             for source, name in zip(sources, names):
                 validate_holding()
                 artifact = os.path.join(holding, name)
-                # Alle vier Kopien entstehen vor dem ersten Austausch.
-                subprocess.run(["/usr/bin/ditto", source, artifact], check=True)
-                validate_holding()
+                # Auch ein bei ditto abgebrochener Bundle-Baum darf nur mit
+                # seiner vor dem Kopieren erfassten Identität entfernt werden.
+                os.mkdir(artifact)
                 new_identity = _entry_identity(artifact)
                 if new_identity is None:
                     raise RuntimeError("Staging-Kopie fehlt: %s" % name)
                 prepared.append((artifact, name, new_identity))
+                subprocess.run(["/usr/bin/ditto", source, artifact], check=True)
+                validate_holding()
 
             for artifact, target, new_identity in prepared:
                 validate_holding()
@@ -233,8 +236,17 @@ def stage_artifacts(destination, protected, installed, sources):
                 except BaseException as cleanup_error:
                     problems.append(str(cleanup_error))
             if not problems:
+                for artifact, _, new_identity in prepared:
+                    try:
+                        validate_holding()
+                        remove_checked(artifact, new_identity)
+                    except BaseException as cleanup_error:
+                        problems.append(str(cleanup_error))
+            if not problems:
                 try:
-                    remove_checked(holding, holding_identity)
+                    validate_holding()
+                    # Unbekannte Einträge gehören nicht zu diesem Build.
+                    os.rmdir(holding)
                 except BaseException as cleanup_error:
                     problems.append(str(cleanup_error))
             if problems:

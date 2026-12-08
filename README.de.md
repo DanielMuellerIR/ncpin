@@ -69,6 +69,8 @@ statt das veränderte Ziel zu überschreiben.
 Der Aufruf `./install.sh --uninstall` entfernt ausschließlich Artefakte mit passendem ncpin-Besitzmarker
 beziehungsweise den exakten ncpin-Symlink.
 
+Version 1.3.18 (2026-12-08) erhält fremde Dateien bei fehlgeschlagenem Staging und zeigt in der macOS-App den Grund für eine fehlgeschlagene Speicherfreigabe eines Ordners an. Der Latenztest läuft auch mit Python 3.7 und 3.8.
+
 Version 1.3.17 (2026-12-07) lässt pro Checkout einen Release-Lauf zu, stellt nach einem fehlgeschlagenen Staging-Austausch den bisherigen Bundle-Satz wieder her und vergleicht im Latenztest jede Ordnerliste mit den erwarteten Namen.
 
 Version 1.3.16 (2026-12-07) bietet in „Lokal halten“ für eine einzelne Datei mit veraltetem Platzhalter den direkten Download über Nextcloud an. „Speicher freigeben“ erkennt eine bereits umbenannte, noch vollständige Datei anhand des Sync-Journals als laufenden Auftrag.

@@ -114,10 +114,14 @@ def measure(runner, args, runs):
     for _ in range(runs):
         dt, rc, out, err = run_ncpin(runner, args)
         durations.append(dt)
+        if args[0] == "list":
+            stdout = out[:-1] if out.endswith("\n") else out
+        else:
+            stdout = out.strip()
         samples.append({
             "elapsed_ms": round(dt * 1000, 1),
             "rc": rc,
-            "stdout": out.removesuffix("\n") if args[0] == "list" else out.strip(),
+            "stdout": stdout,
             "stderr": err.strip(),
         })
     sorted_durations = sorted(durations)
