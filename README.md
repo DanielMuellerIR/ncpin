@@ -212,6 +212,14 @@ $ ncpin status --json ~/Nextcloud/Examples/Nextcloud\ intro.mp4
 - Alternatively, drag files directly onto the app (in the Dock, in Finder, or with the app set as a
   drop target in the Finder toolbar).
 
+**Keep Local** asks before handing a file with outdated placeholder information to Nextcloud.
+**Free Up Space** asks before making all files in a folder and its subfolders online-only.
+
+<p>
+  <img src="docs/screenshots/keep-local-en.png" width="420" alt="Keep Local offers to download a file with Nextcloud and warns that it may open afterwards.">
+  <img src="docs/screenshots/free-up-space-en.png" width="420" alt="Free Up Space asks for confirmation before processing all files and subfolders. Cancel is selected by default.">
+</p>
+
 **When the Finder subsystem is healthy, additionally:**
 
 - **Right-click → Quick Actions → “Keep Local (Nextcloud)” / “Free Up Space (Nextcloud)”**.
