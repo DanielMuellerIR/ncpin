@@ -38,6 +38,7 @@ class QuickActionTests(unittest.TestCase):
             'if [[ "$2" == *"display dialog"* ]]; then\n'
             '  print -r -- "$FIXTURE_CONFIRM"\n'
             'else\n'
+            '  print -r -- "$2"\n'
             '  exit "$FIXTURE_NOTIFY_RC"\n'
             'fi\n', encoding="utf-8")
         self.dialog.chmod(0o755)
@@ -45,17 +46,31 @@ class QuickActionTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def run_workflow(self, action, selected, rc=0, confirm="confirm", notify_rc=0):
+    def run_workflow(self, action, selected, rc=0, confirm="confirm", notify_rc=0, language="de"):
         workflow = self.root / "fixture.workflow"
         self.generator.build(action, "Fixture", str(self.cli), str(workflow))
         with (workflow / "Contents" / "document.wflow").open("rb") as handle:
             document = plistlib.load(handle)
         command = document["actions"][0]["action"]["ActionParameters"]["COMMAND_STRING"]
         command = command.replace("/usr/bin/osascript", self.generator._q(str(self.dialog)))
-        env = dict(os.environ, FIXTURE_CALLS=str(self.calls), FIXTURE_RC=str(rc),
+        env = dict(os.environ, NCPIN_LANGUAGE=language, FIXTURE_CALLS=str(self.calls), FIXTURE_RC=str(rc),
                    FIXTURE_CONFIRM=confirm, FIXTURE_NOTIFY_RC=str(notify_rc))
         return subprocess.run(["/bin/zsh", "-c", command, "workflow", str(selected)],
                               env=env, capture_output=True, text=True, timeout=10)
+
+    def test_same_workflow_selects_notifications_at_runtime(self):
+        for language, note in (("de-AT", "Download angefordert."),
+                               ("fr-FR", "Download requested.")):
+            with self.subTest(language=language):
+                result = self.run_workflow("local", self.root, language=language)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(note, result.stdout)
+        failed = self.run_workflow("local", self.root, rc=3, language="en")
+        self.assertIn("Error (code 3)", failed.stdout)
+        self.cli.unlink()
+        missing = self.run_workflow("local", self.root, language="es")
+        self.assertIn("The app is missing.", missing.stdout)
+        self.assertEqual(missing.returncode, 1)
 
     def test_cli_failure_survives_successful_notification(self):
         selected = self.root / "file.txt"

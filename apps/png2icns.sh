@@ -2,8 +2,9 @@
 # png2icns.sh — wandelt ein quadratisches PNG in ein macOS-.icns (alle Größen).
 # Aufruf: png2icns.sh <quelle.png> <ziel.icns>
 set -e
+source "${0:A:h:h}/tools/language.zsh"
 SRC="$1"; OUT="$2"
-[ -f "$SRC" ] || { echo "Quelle fehlt: $SRC" >&2; exit 1; }
+[ -f "$SRC" ] || { ncpin_message "Quelle fehlt: $SRC" "Source file missing: $SRC" >&2; exit 1; }
 
 WORK="$(mktemp -d)/icon.iconset"
 mkdir -p "$WORK"

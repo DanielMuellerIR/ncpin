@@ -10,7 +10,7 @@
 # Actions (Rechtsklick-Menü im Finder) und der CLI-Symlink kommen ausschließlich
 # über ./install.sh — ein Ordner unter ~/Library/Services lässt sich nicht per
 # Drag & Drop aus einem Image befüllen. Das DMG ist damit der bequeme Weg für die
-# beiden Apps, kein vollständiger Installer. Der beiliegende LIESMICH-Text sagt
+# beiden Apps, kein vollständiger Installer. Die beiliegende README.txt sagt
 # das auch dem, der es öffnet.
 #
 # Zuerst bekommen die Droplets ihr eigenes Notary-Ticket (das erledigt
@@ -29,14 +29,23 @@
 # Letzte Zeile bei Erfolg: RELEASE OK: <pfad-zum-dmg>
 set -euo pipefail
 cd "${0:A:h}"
+source ./tools/language.zsh
 
 FINDER_LAYOUT=1
 for arg in "$@"; do
 	case "$arg" in
 		--no-finder-layout) FINDER_LAYOUT=0 ;;
-		-h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-		*) print -u2 -- "Unbekannte Option: $arg"
-		   print -u2 -- "Aufruf: ./release.sh [--no-finder-layout]"; exit 2 ;;
+		-h|--help)
+			ncpin_message "Aufruf: ./release.sh [--no-finder-layout]" "Usage: ./release.sh [--no-finder-layout]"
+			ncpin_message "Erstellt ein signiertes und notarisiertes DMG mit beiden Apps." \
+				"Build and notarize a signed DMG containing both apps."
+			ncpin_message "Benötigt eine Developer ID und ein Notary-Profil (NOTARY_PROFILE)." \
+				"Requires a Developer ID and a notarization profile (NOTARY_PROFILE)."
+			ncpin_message "  --no-finder-layout   Finder-Fenster nicht anordnen" \
+				"  --no-finder-layout   skip the Finder window layout"
+			exit 0 ;;
+		*) ncpin_message "Unbekannte Option: $arg" "Unknown option: $arg" >&2
+		   ncpin_message "Aufruf: ./release.sh [--no-finder-layout]" "Usage: ./release.sh [--no-finder-layout]" >&2; exit 2 ;;
 	esac
 done
 
@@ -47,7 +56,8 @@ RELEASE_LOCK="build/.ncpin-release.lock"
 : >> "$RELEASE_LOCK"
 zmodload zsh/system
 if ! zsystem flock -t 0 -f RELEASE_LOCK_FD "$RELEASE_LOCK"; then
-	print -u2 -- "FEHLER: Release-Sperre belegt oder nicht verfügbar: $RELEASE_LOCK"
+	ncpin_message "FEHLER: Release-Sperre belegt oder nicht verfügbar: $RELEASE_LOCK" \
+		"ERROR: release lock is busy or unavailable: $RELEASE_LOCK" >&2
 	exit 2
 fi
 
@@ -75,9 +85,11 @@ notary_profile_works() {
 	return 1
 }
 if ! notary_profile_works; then
-	print -u2 -- "FEHLER: Notary-Profil '$NOTARY_PROFILE' ist auf diesem Mac nicht verwendbar."
-	print -u2 -- "Über SSH ist der Login-Schlüsselbund gesperrt — dann in einer lokalen"
-	print -u2 -- "Terminalsitzung erneut versuchen."
+	ncpin_message "FEHLER: Notary-Profil '$NOTARY_PROFILE' ist auf diesem Mac nicht verwendbar." \
+		"ERROR: cannot use the notarization profile '$NOTARY_PROFILE' on this Mac." >&2
+	ncpin_message "Über SSH ist der Login-Schlüsselbund gesperrt — dann in einer lokalen" \
+		"If the login keychain is locked over SSH," >&2
+	ncpin_message "Terminalsitzung erneut versuchen." "try again in a local terminal session." >&2
 	exit 2
 fi
 
@@ -94,7 +106,7 @@ RW_DMG="$DIST/ncpin-rw.dmg"
 PARTIAL_DMG="$DIST/ncpin-unfertig.dmg"
 mkdir -p -- "$DIST"
 if [ -d "$DMG" ]; then
-	print -u2 -- "FEHLER: Releaseziel ist ein Verzeichnis: $DMG"
+	ncpin_message "FEHLER: Releaseziel ist ein Verzeichnis: $DMG" "ERROR: the release destination is a directory: $DMG" >&2
 	exit 2
 fi
 # Das letzte geprüfte Image bleibt erhalten, bis der neue Lauf vollständig
@@ -120,7 +132,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "=== 1/3 Droplets bauen, signieren, notarisieren ==="
+ncpin_message "=== 1/3 Droplets bauen, signieren, notarisieren ===" "=== 1/3 Build, sign and notarize the apps ==="
 rm -rf -- "$STAGE"
 ./install.sh --stage-only "$STAGE"
 
@@ -128,14 +140,15 @@ for app in "$STAGE"/*.app(N); do
 	xcrun stapler validate "$app"
 done
 
-echo "=== 2/3 DMG packen ==="
+ncpin_message "=== 2/3 DMG packen ===" "=== 2/3 Create the DMG ==="
 # Fail-closed statt detach -force: Haengt unter dem Mountpoint bereits ein
 # (moeglicherweise fremdes) Volume, wird es NICHT zwangsgetrennt — abbrechen
 # und dem Nutzer das Auswerfen ueberlassen. mount(8) zeigt aufgeloeste Pfade,
 # darum beide Schreibweisen pruefen.
 if mount | grep -qF " on $MOUNT_DIR (" \
 		|| mount | grep -qF " on ${MOUNT_DIR:A} ("; then
-	print -u2 -- "FEHLER: $MOUNT_DIR ist bereits eingehaengt — bitte zuerst auswerfen."
+	ncpin_message "FEHLER: $MOUNT_DIR ist bereits eingehaengt — bitte zuerst auswerfen." \
+		"ERROR: $MOUNT_DIR is already mounted. Eject it first." >&2
 	exit 2
 fi
 
@@ -146,7 +159,15 @@ trap 'rm -rf -- "$PAYLOAD"; cleanup' EXIT
 for app in "$STAGE"/*.app(N); do
 	/usr/bin/ditto "$app" "$PAYLOAD/${app:t}"
 done
-cat > "$PAYLOAD/LIESMICH.txt" <<'EOF'
+cat > "$PAYLOAD/README.txt" <<'EOF'
+ncpin — Keep Local and Free Up Space for Nextcloud
+
+Drag both apps to Applications. Each app includes its own copy of ncpin.
+To add Finder Quick Actions and the ncpin terminal command, run ./install.sh
+from the repository. Dragging apps from this image installs only the apps.
+
+Deutsch
+
 ncpin — Droplets für Nextcloud „Lokal halten" / „Speicher freigeben"
 
 Die beiden Apps hier einfach nach /Programme (Applications) ziehen.
@@ -179,7 +200,8 @@ if [ -z "$ATTACHED_DEV" ]; then
 	# er wird nur zum Trennen gemerkt, weitergearbeitet wird trotzdem nicht.
 	ATTACHED_DEV="$(print -r -- "$ATTACH_OUT" \
 		| awk '$1 ~ "^/dev/" {print $1; exit}')"
-	print -u2 -- "FEHLER: Geraeteknoten des eigenen Attach nicht ermittelbar."
+	ncpin_message "FEHLER: Geraeteknoten des eigenen Attach nicht ermittelbar." \
+		"ERROR: could not determine the device for the mounted image." >&2
 	exit 1
 fi
 
@@ -210,7 +232,7 @@ tell application "Finder"
     set position of item "Speicher freigeben.app" of container window to {130, 330}
     set position of item "Applications" of container window to {450, 170}
     try
-      set position of item "LIESMICH.txt" of container window to {450, 330}
+      set position of item "README.txt" of container window to {450, 330}
     end try
     update without registering applications
     close
@@ -218,7 +240,7 @@ tell application "Finder"
 end tell
 APPLESCRIPT
 else
-	echo "    (Finder-Layout übersprungen: --no-finder-layout)"
+	ncpin_message "    (Finder-Layout übersprungen: --no-finder-layout)" "    (Finder layout skipped: --no-finder-layout)"
 fi
 
 sync; sleep 2                       # Race: DS_Store-Schreibpuffer vs. detach
@@ -230,14 +252,15 @@ ATTACHED_DEV=""
 hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$PARTIAL_DMG"
 rm -f -- "$RW_DMG"
 
-echo "=== 3/3 DMG signieren, notarisieren, stapeln ==="
+ncpin_message "=== 3/3 DMG signieren, notarisieren, stapeln ===" "=== 3/3 Sign, notarize and staple the DMG ==="
 SIGN_ID="${NCPIN_SIGN_ID-}"
 if [ -z "${SIGN_ID:-}" ]; then
 	SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null \
 		| grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/' || true)"
 fi
 if [ -z "$SIGN_ID" ]; then
-	print -u2 -- "FEHLER: Kein Developer-ID-Zertifikat — ein unsigniertes DMG hat keinen Zweck."
+	ncpin_message "FEHLER: Kein Developer-ID-Zertifikat — ein unsigniertes DMG hat keinen Zweck." \
+		"ERROR: signing the DMG requires a Developer ID certificate." >&2
 	exit 1
 fi
 codesign --force --timestamp --sign "$SIGN_ID" "$PARTIAL_DMG"
@@ -256,10 +279,12 @@ import sys
 
 os.replace(sys.argv[1], sys.argv[2])
 if not os.path.isfile(sys.argv[2]) or os.path.islink(sys.argv[2]):
-    raise RuntimeError("Releaseziel ist keine reguläre DMG-Datei")
+    raise RuntimeError("Releaseziel ist keine reguläre DMG-Datei" if os.environ.get("NCPIN_LANGUAGE") == "de"
+                       else "The release destination is not a regular DMG file")
 PY
 then
-	print -u2 -- "FEHLER: Verschieben nach $DMG fehlgeschlagen. Fertiges Releaseartefakt liegt unter: $FINAL_SRC"
+	ncpin_message "FEHLER: Verschieben nach $DMG fehlgeschlagen. Fertiges Releaseartefakt liegt unter: $FINAL_SRC" \
+		"ERROR: could not move the image to $DMG. The finished release is at $FINAL_SRC" >&2
 	exit 1
 fi
 

@@ -2,6 +2,7 @@
 """Stage-Ausgaben bleiben bei Pfadaustausch von Installationen getrennt."""
 
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,9 @@ REPO = Path(__file__).resolve().parent.parent
 
 class StagingTests(unittest.TestCase):
     def setUp(self):
+        language = mock.patch.dict(os.environ, NCPIN_LANGUAGE="de")
+        language.start()
+        self.addCleanup(language.stop)
         spec = importlib.util.spec_from_file_location("stage_helper", REPO / "tools/atomic_replace.py")
         self.helper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.helper)

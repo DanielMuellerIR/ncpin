@@ -25,6 +25,11 @@ RENAME_SWAP = 0x00000002
 RENAME_EXCL = 0x00000004
 
 
+def tr(de, en):
+    # install.sh exportiert die gewählte Sprache für alle Teilprozesse.
+    return de if os.environ.get("NCPIN_LANGUAGE") == "de" else en
+
+
 def _renamex(source, destination, flags):
     """renamex_np mit Fehlerbehandlung; wirft OSError bei Misserfolg."""
     libc = ctypes.CDLL(None, use_errno=True)
@@ -40,7 +45,8 @@ def _renamex(source, destination, flags):
 def atomic_replace(source, destination):
     """Ersetzt ziel durch quelle (per RENAME_SWAP wenn vorhanden, sonst RENAME_EXCL)."""
     if os.path.dirname(source) != os.path.dirname(destination):
-        raise ValueError("Quelle und Ziel muessen im selben Verzeichnis liegen")
+        raise ValueError(tr("Quelle und Ziel muessen im selben Verzeichnis liegen",
+                            "Source and destination must be in the same directory"))
     if not os.path.lexists(source):
         raise FileNotFoundError(source)
     if not os.path.lexists(destination):
@@ -91,7 +97,8 @@ def _physical_path(path):
     while not os.path.isdir(probe):
         parent, name = os.path.split(probe)
         if parent == probe:
-            raise RuntimeError("Verzeichnispfad nicht prüfbar: %s" % path)
+            raise RuntimeError(tr("Verzeichnispfad nicht prüfbar: %s",
+                                  "Cannot verify the directory path: %s") % path)
         tail.insert(0, name)
         probe = parent
     fd = _open_directory(probe)
@@ -127,7 +134,8 @@ def stage_artifacts(destination, protected, installed, sources):
 
     def check_boundaries(current):
         if _contains(_physical_path(protected), current):
-            raise RuntimeError("--stage-only darf nicht nach %s bauen" % current)
+            raise RuntimeError(tr("--stage-only darf nicht nach %s bauen",
+                                  "--stage-only cannot build in %s") % current)
         for name in names:
             output = _physical_path(os.path.join(current, name))
             for target in installed:
@@ -135,7 +143,8 @@ def stage_artifacts(destination, protected, installed, sources):
                 resolved = _physical_path(target)
                 if any(_contains(a, b) or _contains(b, a)
                        for a, b in ((entry, output), (resolved, output))):
-                    raise RuntimeError("--stage-only überschneidet sich mit Installationsziel %s" % target)
+                    raise RuntimeError(tr("--stage-only überschneidet sich mit Installationsziel %s",
+                                          "--stage-only overlaps with the installation target %s") % target)
 
     check_boundaries(_physical_path(destination))
     fd = _open_directory(destination, create=True, before_create=check_boundaries)
@@ -145,11 +154,13 @@ def stage_artifacts(destination, protected, installed, sources):
 
     def validate():
         if _directory_path(fd) != original:
-            raise RuntimeError("Stage-Verzeichnis wurde verschoben — Build abgebrochen")
+            raise RuntimeError(tr("Stage-Verzeichnis wurde verschoben — Build abgebrochen",
+                                  "Staging directory moved — build canceled"))
         probe = _open_directory(destination)
         try:
             if not os.path.samestat(identity, os.fstat(probe)):
-                raise RuntimeError("Stage-Verzeichnis wurde ersetzt — Build abgebrochen")
+                raise RuntimeError(tr("Stage-Verzeichnis wurde ersetzt — Build abgebrochen",
+                                      "Staging directory replaced — build canceled"))
         finally:
             os.close(probe)
         check_boundaries(original)
@@ -160,7 +171,8 @@ def stage_artifacts(destination, protected, installed, sources):
         if actual is None:
             return
         if actual != expected:
-            raise RuntimeError("Zwischenstand wurde ersetzt; erhalten unter %s" %
+            raise RuntimeError(tr("Zwischenstand wurde ersetzt; erhalten unter %s",
+                                  "Staged item replaced and preserved at %s") %
                                os.path.join(_directory_path(fd), path))
         # Der öffentliche Stage-Name kann nach der Prüfung ausgetauscht werden.
         # Erst exklusiv in einen privaten Baum übernehmen und dort erneut prüfen.
@@ -173,7 +185,8 @@ def stage_artifacts(destination, protected, installed, sources):
             os.rmdir(cleanup)
             raise
         if _entry_identity(claimed) != expected:
-            raise RuntimeError("Zwischenstand wurde ersetzt; erhalten unter %s" %
+            raise RuntimeError(tr("Zwischenstand wurde ersetzt; erhalten unter %s",
+                                  "Staged item replaced and preserved at %s") %
                                os.path.join(_directory_path(fd), claimed))
         if os.path.islink(claimed) or not os.path.isdir(claimed):
             os.unlink(claimed)
@@ -186,7 +199,8 @@ def stage_artifacts(destination, protected, installed, sources):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError("In dieses Stage-Verzeichnis wird bereits gebaut: %s" % original) from None
+            raise RuntimeError(tr("In dieses Stage-Verzeichnis wird bereits gebaut: %s",
+                                  "Another build is already using this staging directory: %s") % original) from None
         validate()
         holding = os.path.basename(tempfile.mkdtemp(prefix=".ncpin-build-", dir="."))
         holding_identity = _entry_identity(holding)
@@ -194,7 +208,8 @@ def stage_artifacts(destination, protected, installed, sources):
         def validate_holding():
             validate()
             if _entry_identity(holding) != holding_identity:
-                raise RuntimeError("Stage-Zwischenordner wurde ersetzt")
+                raise RuntimeError(tr("Stage-Zwischenordner wurde ersetzt",
+                                      "Temporary staging directory replaced"))
 
         prepared, exchanges = [], []
         try:
@@ -206,7 +221,7 @@ def stage_artifacts(destination, protected, installed, sources):
                 os.mkdir(artifact)
                 new_identity = _entry_identity(artifact)
                 if new_identity is None:
-                    raise RuntimeError("Staging-Kopie fehlt: %s" % name)
+                    raise RuntimeError(tr("Staging-Kopie fehlt: %s", "Missing staged copy: %s") % name)
                 prepared.append((artifact, name, new_identity))
                 subprocess.run(["/usr/bin/ditto", source, artifact], check=True)
                 validate_holding()
@@ -214,12 +229,14 @@ def stage_artifacts(destination, protected, installed, sources):
             for artifact, target, new_identity in prepared:
                 validate_holding()
                 if _entry_identity(artifact) != new_identity:
-                    raise RuntimeError("Staging-Kopie wurde ersetzt: %s" % target)
+                    raise RuntimeError(tr("Staging-Kopie wurde ersetzt: %s",
+                                          "Staged copy replaced: %s") % target)
                 old_identity = _entry_identity(target)
                 exchanges.append((artifact, target, new_identity, old_identity))
                 _renamex(artifact, target, RENAME_EXCL if old_identity is None else RENAME_SWAP)
                 if _entry_identity(target) != new_identity or _entry_identity(artifact) != old_identity:
-                    raise RuntimeError("Staging-Ziel wurde ausgetauscht: %s" % target)
+                    raise RuntimeError(tr("Staging-Ziel wurde ausgetauscht: %s",
+                                          "Staging destination replaced: %s") % target)
             validate_holding()
         except BaseException as failure:
             problems = []
@@ -229,10 +246,12 @@ def stage_artifacts(destination, protected, installed, sources):
                     if _entry_identity(artifact) == new_identity:
                         continue  # Der Austausch dieses Paars fand nicht statt.
                     if _entry_identity(target) != new_identity or _entry_identity(artifact) != old_identity:
-                        raise RuntimeError("Staging-Ziel oder Zwischenstand wurde ersetzt: %s" % target)
+                        raise RuntimeError(tr("Staging-Ziel oder Zwischenstand wurde ersetzt: %s",
+                                              "Staging destination or temporary copy replaced: %s") % target)
                     _renamex(target, artifact, RENAME_EXCL if old_identity is None else RENAME_SWAP)
                     if _entry_identity(target) != old_identity or _entry_identity(artifact) != new_identity:
-                        raise RuntimeError("Staging-Ziel nach Rücktausch verändert: %s" % target)
+                        raise RuntimeError(tr("Staging-Ziel nach Rücktausch verändert: %s",
+                                              "Staging destination changed after rollback: %s") % target)
                 except BaseException as cleanup_error:
                     problems.append(str(cleanup_error))
             if not problems:
@@ -254,7 +273,8 @@ def stage_artifacts(destination, protected, installed, sources):
                     recovery_path = os.path.join(_directory_path(fd), holding)
                 except OSError:
                     recovery_path = os.path.join(original, holding)
-                raise RuntimeError("%s; Wiederherstellung unvollständig, Zwischenstand prüfen unter %s: %s" %
+                raise RuntimeError(tr("%s; Wiederherstellung unvollständig, Zwischenstand prüfen unter %s: %s",
+                                      "%s. Recovery incomplete. Check the staged item at %s: %s") %
                                    (failure, recovery_path, "; ".join(problems))) from failure
             raise
 
@@ -312,7 +332,9 @@ def remove_owned(target, kind, owner):
             try:
                 _renamex(held, target, RENAME_EXCL)
             except OSError as exc:
-                raise RuntimeError("Uninstall-Ziel erhalten unter %s; Rücklegen nach %s fehlgeschlagen: %s"
+                raise RuntimeError(tr("Uninstall-Ziel erhalten unter %s; Rücklegen nach %s fehlgeschlagen: %s",
+                                      "Item preserved at %s during uninstall. Could not restore "
+                                      "it to %s: %s")
                                    % (held, target, exc))
         os.rmdir(holding)
 
@@ -326,7 +348,8 @@ def main(argv):
         kind = "tree" if argv[0] == "--remove-tree" else "link"
         return 0 if remove_owned(argv[1], kind, argv[2]) else 3
     if len(argv) != 2:
-        sys.stderr.write("Aufruf: atomic_replace.py <quelle> <ziel>\n")
+        sys.stderr.write(tr("Aufruf: atomic_replace.py <quelle> <ziel>\n",
+                            "Usage: atomic_replace.py <source> <destination>\n"))
         return 2
     atomic_replace(argv[0], argv[1])
     return 0

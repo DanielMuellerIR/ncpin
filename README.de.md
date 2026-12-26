@@ -69,6 +69,10 @@ statt das veränderte Ziel zu überschreiben.
 Der Aufruf `./install.sh --uninstall` entfernt ausschließlich Artefakte mit passendem ncpin-Besitzmarker
 beziehungsweise den exakten ncpin-Symlink.
 
+Version 1.4.0 (2026-12-26) ergänzt Englisch in beiden Apps, den Finder-Schnellaktionen, der CLI und dem Installer. Steht Deutsch in den macOS-Spracheinstellungen an erster Stelle, verwendet ncpin Deutsch. Sonst verwendet es Englisch. Nach einer Änderung der Systemsprache genügt ein Neustart. Bestehende Installationen erhalten die zweisprachigen Apps und Schnellaktionen einmalig über `./install.sh`. Die Dateipfade behalten die Namen `Lokal halten` und `Speicher freigeben`, damit vorhandene Verknüpfungen funktionieren.
+
+Befehle, Optionen, JSON-Schlüssel, Zustandswerte und Fehlercodes bleiben in beiden Sprachen gleich. Das JSON-Feld `error` enthält eine übersetzte Meldung. Skripte sollten den Exit-Code und, falls vorhanden, `error_code` auswerten.
+
 Version 1.3.18 (2026-12-08) erhält fremde Dateien bei fehlgeschlagenem Staging und zeigt in der macOS-App den Grund für eine fehlgeschlagene Speicherfreigabe eines Ordners an. Der Latenztest läuft auch mit Python 3.7 und 3.8.
 
 Version 1.3.17 (2026-12-07) lässt pro Checkout einen Release-Lauf zu, stellt nach einem fehlgeschlagenen Staging-Austausch den bisherigen Bundle-Satz wieder her und vergleicht im Latenztest jede Ordnerliste mit den erwarteten Namen.
@@ -120,7 +124,7 @@ Daneben gibt es zwei weitere Einstiegspunkte, die **nichts** installieren:
 ./release.sh --no-finder-layout   # ohne Finder-Fensterlayout (headless)
 ```
 
-> Das DMG enthält nur die beiden Apps. Die Quick Actions fürs Finder-Rechtsklick-Menü und der CLI-Befehl kommen ausschließlich über `./install.sh` — ein Image kann `~/Library/Services` nicht befüllen. Ein LIESMICH im Image sagt das auch dem, der es öffnet.
+> Das DMG enthält nur die beiden Apps. Die Quick Actions fürs Finder-Rechtsklick-Menü und der CLI-Befehl kommen ausschließlich über `./install.sh` — ein Image kann `~/Library/Services` nicht befüllen. Die zweisprachige Datei `README.txt` im Image erklärt den Unterschied.
 
 Jede App trägt eine eigene Kopie der CLI `ncpin` im Bundle
 (`Contents/Resources/ncpin`) und löst sie zur Laufzeit bundle-relativ auf. In einem Droplet steht

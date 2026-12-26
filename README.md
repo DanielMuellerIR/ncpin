@@ -54,7 +54,7 @@ cd ~/git/ncpin
 The installer is idempotent and per Mac:
 
 1. links the `ncpin` CLI into a PATH directory,
-2. builds two apps into `/Applications` (`Lokal halten` = keep local, `Speicher freigeben` = free up space) — that target requires a notarized build, see below,
+2. builds two apps into `/Applications` (**Keep Local** and **Free Up Space**) — that target requires a notarized build, see below,
 3. installs two Finder **Quick Actions** (right-click → Quick Actions).
 
 Apps and workflows are fully built and verified in a temporary directory before they are installed
@@ -66,6 +66,10 @@ new artifacts. If another process replaces a target during rollback, the install
 backup and reports its path instead of overwriting the changed target.
 `./install.sh --uninstall` removes only artifacts with the matching ncpin ownership marker or the
 exact ncpin symlink.
+
+Version 1.4.0 (2026-12-26) adds English to the apps, Finder Quick Actions, command line and installer. ncpin uses German when German is the first preferred language in macOS and English otherwise. Restart after changing the system language. Existing installations need one update with `./install.sh` to get the bilingual apps and workflows. Their paths on disk still use `Lokal halten` and `Speicher freigeben` so existing links continue to work.
+
+Commands, flags, JSON keys, state values and error codes stay the same in both languages. The JSON `error` field contains a localized message. For scripts, use exit codes and `error_code` where available.
 
 Version 1.3.18 (2026-12-08) preserves unfamiliar files during failed staging and shows the reason for a folder release failure in the macOS app. The latency benchmark also runs on Python 3.7 and 3.8.
 
@@ -118,7 +122,7 @@ There are two more entry points, neither of which installs anything:
 ./release.sh --no-finder-layout   # skip the Finder window layout (headless)
 ```
 
-> The DMG carries the two apps only. The Finder right-click Quick Actions and the CLI symlink come from `./install.sh` alone — a disk image cannot populate `~/Library/Services`. A README inside the image says so too.
+> The DMG carries the two apps only. The Finder right-click Quick Actions and the CLI symlink come from `./install.sh` alone — a disk image cannot populate `~/Library/Services`. The bilingual `README.txt` inside the image explains the difference.
 
 Each app carries its own copy of the `ncpin` CLI inside the bundle
 (`Contents/Resources/ncpin`) and resolves it through a bundle-relative path at runtime. No absolute
@@ -128,7 +132,7 @@ through another `./install.sh` run.
 
 The apps validate and submit the request, then confirm the handoff. Nextcloud completes downloads or storage release in the background. To wait for the final state explicitly, use the CLI with `--wait`.
 
-When a single `.nextcloud` file has a stale sync-journal entry, “Lokal halten” offers **Mit Nextcloud laden** (Download with Nextcloud). After you confirm, the client downloads the file and may open it in your default app. To change the availability of an entire folder, use the folder’s Availability menu in Nextcloud settings.
+When a single `.nextcloud` file has a stale sync-journal entry, **Keep Local** offers **Download with Nextcloud**. After you confirm, the client downloads the file and may open it in your default app. To change the availability of an entire folder, use the folder’s Availability menu in Nextcloud settings.
 
 - Auto-detected; controlled via `NCPIN_SIGN_ID`, `NOTARY_PROFILE` or the older `NCPIN_NOTARY_PROFILE` (an
   `xcrun notarytool store-credentials` profile), and `NCPIN_NOTARIZE=0` (intentionally sign only,
@@ -210,7 +214,7 @@ $ ncpin status --json ~/Nextcloud/Examples/Nextcloud\ intro.mp4
 
 **When the Finder subsystem is healthy, additionally:**
 
-- **Right-click → Quick Actions → "Lokal halten (Nextcloud)" / "Speicher freigeben (Nextcloud)"**.
+- **Right-click → Quick Actions → “Keep Local (Nextcloud)” / “Free Up Space (Nextcloud)”**.
 - **Toolbar click:** ⌘-drag the app into the Finder toolbar, then click it inside a Nextcloud folder.
   If something is selected, it acts on the selection; otherwise a **picker** lists the current
   folder's contents (multi-select, OK/Cancel, Esc cancels) — no drag, so no risk of accidentally

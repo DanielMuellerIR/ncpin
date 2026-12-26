@@ -23,12 +23,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NCPIN_PATH = os.path.join(REPO, "ncpin")
 
 
-def load_ncpin():
+def load_ncpin(language="de"):
     """Laedt das erweiterungslose CLI-Skript als testbares Python-Modul."""
     loader = importlib.machinery.SourceFileLoader("ncpin_test_module", NCPIN_PATH)
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
+    with mock.patch.dict(os.environ, NCPIN_LANGUAGE=language):
+        loader.exec_module(module)
     return module
 
 
@@ -729,13 +730,15 @@ class RenameTransportTests(unittest.TestCase):
                          st.st_ino + 1, item_type=4)
         logical = os.path.join(self.root, "stale-inode.mp4")
 
-        rc, out, _err = self.run_cli("local", "--json", logical)
-
-        self.assertEqual(rc, 1)
-        self.assertIn("Journal-Inode", json.loads(out)[0]["error"])
-        self.assertEqual(json.loads(out)[0]["error_code"], "stale_placeholder_inode")
-        self.assertTrue(os.path.exists(placeholder))
-        self.assertFalse(os.path.exists(logical))
+        for language, detail in (("de", "Journal-Inode"), ("en", "journal inode")):
+            with self.subTest(language=language), mock.patch.object(self.ncpin, "LANGUAGE", language):
+                rc, out, _err = self.run_cli("local", "--json", logical)
+                self.assertEqual(rc, 1)
+                row = json.loads(out)[0]
+                self.assertIn(detail, row["error"])
+                self.assertEqual(row["error_code"], "stale_placeholder_inode")
+                self.assertTrue(os.path.exists(placeholder))
+                self.assertFalse(os.path.exists(logical))
 
     def test_explicit_download_hands_stale_placeholder_to_nextcloud(self):
         logical = os.path.join(self.root, "Film O'Brien.mp4")

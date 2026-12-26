@@ -19,6 +19,8 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ncpin-release-lock-") as temp:
             root = Path(temp)
             shutil.copy2(REPO / "release.sh", root / "release.sh")
+            (root / "tools").mkdir()
+            shutil.copy2(REPO / "tools/language.zsh", root / "tools")
             installer = root / "install.sh"
             installer.write_text('#!/bin/zsh\nprint -r -- first-build-ready\nread -r reply\nexit 1\n')
             installer.chmod(0o755)
@@ -27,7 +29,7 @@ class ReleaseTests(unittest.TestCase):
             xcrun = fakebin / "xcrun"
             xcrun.write_text("#!/bin/zsh\nexit 0\n")
             xcrun.chmod(0o755)
-            env = dict(os.environ, PATH=str(fakebin) + ":/usr/bin:/bin", NOTARY_PROFILE="fixture")
+            env = dict(os.environ, NCPIN_LANGUAGE="de", PATH=str(fakebin) + ":/usr/bin:/bin", NOTARY_PROFILE="fixture")
             command = ["/bin/zsh", str(root / "release.sh"), "--no-finder-layout"]
             with subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as first:
@@ -59,7 +61,7 @@ class ReleaseTests(unittest.TestCase):
         source = (REPO / "release.sh").read_text()
         finalization = source[source.index("# Erst jetzt den kanonischen Namen vergeben:"):]
         script = ('set -euo pipefail\nPARTIAL_DMG="ncpin-unfertig.dmg"\nDMG="ncpin.dmg"\n'
-                  + finalization)
+                  + (REPO / "tools/language.zsh").read_text() + finalization)
         return subprocess.run(["/bin/zsh", "-c", script], cwd=root,
                               capture_output=True, text=True, timeout=10)
 
@@ -94,6 +96,8 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ncpin-release-") as temp:
             root = Path(temp)
             shutil.copy2(REPO / "release.sh", root / "release.sh")
+            (root / "tools").mkdir()
+            shutil.copy2(REPO / "tools/language.zsh", root / "tools")
             installer = root / "install.sh"
             installer.write_text("#!/bin/zsh\nexit 1\n")
             installer.chmod(0o755)
@@ -105,7 +109,7 @@ class ReleaseTests(unittest.TestCase):
             image = root / "build" / "dmg" / "ncpin.dmg"
             image.parent.mkdir(parents=True)
             image.write_bytes(b"previous-verified-image")
-            env = dict(os.environ, PATH=str(fakebin) + ":/usr/bin:/bin",
+            env = dict(os.environ, NCPIN_LANGUAGE="de", PATH=str(fakebin) + ":/usr/bin:/bin",
                        NOTARY_PROFILE="fixture", NCPIN_SIGN_ID="fixture")
             result = subprocess.run(["/bin/zsh", str(root / "release.sh"), "--no-finder-layout"],
                                     cwd=root, env=env, capture_output=True, text=True, timeout=15)

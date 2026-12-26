@@ -8,6 +8,7 @@
 set -euo pipefail
 
 REPO="${0:A:h}"
+source "$REPO/tools/language.zsh"
 NCPIN="$REPO/ncpin"
 # Ziel ist seit 2026-07-26 /Applications statt ~/Applications: ein Ort für alle
 # eigenen Apps, und dort liegen ausschließlich Bundles mit Notary-Ticket. Das ist
@@ -37,6 +38,19 @@ STAGE_ONLY=0
 STAGE_DIR=""
 
 usage() {
+	if [[ "$NCPIN_LANGUAGE" == en ]]; then
+		cat <<'EOF'
+Usage: ./install.sh [--force] [--uninstall] [--stage-only <dir>] [--help]
+
+  --force            replace unrelated items at installation targets
+  --uninstall        remove only items verified as installed by ncpin
+  --stage-only <dir> build and sign the apps and Quick Actions, notarize the
+                     apps if possible, and put the results in <dir> without
+                     installing them. Used by build.sh and release.sh.
+                     Cannot be combined with --uninstall.
+EOF
+		return
+	fi
 	cat <<'EOF'
 Aufruf: ./install.sh [--force] [--uninstall] [--stage-only <dir>] [--help]
 
@@ -57,10 +71,10 @@ while [ $# -gt 0 ]; do
 			STAGE_ONLY=1
 			shift
 			STAGE_DIR="${1:-}"
-			[ -n "$STAGE_DIR" ] || { print -u2 -- "--stage-only braucht ein Zielverzeichnis"; exit 2 ; }
+			[ -n "$STAGE_DIR" ] || { ncpin_message "--stage-only braucht ein Zielverzeichnis" "--stage-only requires a destination directory" >&2; exit 2 ; }
 			;;
 		-h|--help) usage; exit 0 ;;
-		*) print -u2 -- "Unbekannte Option: $1"; usage >&2; exit 2 ;;
+		*) ncpin_message "Unbekannte Option: $1" "Unknown option: $1" >&2; usage >&2; exit 2 ;;
 	esac
 	shift
 done
@@ -68,7 +82,7 @@ done
 # Betriebsarten schliessen sich aus: "nur bauen" darf niemals nebenbei eine
 # Installation entfernen. Vor jedem Zielzugriff mit Aufruffehler ablehnen.
 if [ "$UNINSTALL" -eq 1 ] && [ "$STAGE_ONLY" -eq 1 ]; then
-	print -u2 -- "--uninstall und --stage-only schliessen sich aus."
+	ncpin_message "--uninstall und --stage-only schliessen sich aus." "--uninstall and --stage-only cannot be combined." >&2
 	usage >&2
 	exit 2
 fi
@@ -100,9 +114,10 @@ remove_owned_tree() {
 	if ! path_exists "$target"; then return; fi
 	/usr/bin/python3 "$REPO/tools/atomic_replace.py" --remove-tree "$target" "$owner" || result=$?
 	if [ "$result" -eq 0 ]; then
-		echo "  entfernt: $target"
+		ncpin_message "  entfernt: $target" "  removed: $target"
 	elif [ "$result" -eq 3 ]; then
-		print -u2 -- "  uebersprungen (nicht als ncpin-eigen markiert): $target"
+		ncpin_message "  uebersprungen (nicht als ncpin-eigen markiert): $target" \
+			"  skipped (not marked as owned by ncpin): $target" >&2
 	else
 		return "$result"
 	fi
@@ -113,16 +128,16 @@ remove_owned_link() {
 	if ! path_exists "$target"; then return; fi
 	/usr/bin/python3 "$REPO/tools/atomic_replace.py" --remove-link "$target" "$NCPIN" || result=$?
 	if [ "$result" -eq 0 ]; then
-		echo "  Symlink entfernt: $target"
+		ncpin_message "  Symlink entfernt: $target" "  symlink removed: $target"
 	elif [ "$result" -eq 3 ]; then
-		print -u2 -- "  uebersprungen (fremdes CLI-Ziel): $target"
+		ncpin_message "  uebersprungen (fremdes CLI-Ziel): $target" "  skipped (unrelated CLI target): $target" >&2
 	else
 		return "$result"
 	fi
 }
 
 uninstall() {
-	echo "Entferne ncpin-Integration…"
+	ncpin_message "Entferne ncpin-Integration…" "Removing ncpin integration…"
 	remove_owned_tree "$APP1" "$BUNDLE_BASE.local"
 	remove_owned_tree "$APP2" "$BUNDLE_BASE.online"
 	remove_owned_tree "$QA1" "$QA_BASE.local"
@@ -138,7 +153,7 @@ uninstall() {
 		tccutil reset AppleEvents "$BUNDLE_BASE.online" 2>/dev/null || true
 		/System/Library/CoreServices/pbs -update 2>/dev/null || true
 	fi
-	echo "Fertig. (Die CLI im Repo bleibt erhalten.)"
+	ncpin_message "Fertig. (Die CLI im Repo bleibt erhalten.)" "Done. The CLI remains in the repository."
 }
 
 if [ "$UNINSTALL" -eq 1 ]; then
@@ -146,7 +161,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
 	exit 0
 fi
 
-[ -x "$NCPIN" ] || { print -u2 -- "ncpin ist nicht ausfuehrbar: $NCPIN"; exit 1; }
+[ -x "$NCPIN" ] || { ncpin_message "ncpin ist nicht ausfuehrbar: $NCPIN" "ncpin is not executable: $NCPIN" >&2; exit 1; }
 
 # Ersten beschreibbaren PATH-Ordner verwenden; Tests duerfen ein isoliertes Ziel
 # explizit vorgeben, damit niemals /usr/local/bin beruehrt wird.
@@ -169,11 +184,14 @@ assert_replaceable_tree() {
 	local target="$1" owner="$2"
 	if ! path_exists "$target" || is_owned_tree "$target" "$owner"; then return; fi
 	if [ "$FORCE" -eq 1 ]; then
-		print -u2 -- "WARNUNG: --force ersetzt fremdes Ziel: $target"
+		ncpin_message "WARNUNG: --force ersetzt fremdes Ziel: $target" \
+			"WARNING: --force will replace an unrelated item: $target" >&2
 		return
 	fi
-	print -u2 -- "Kollision: $target ist nicht als ncpin-eigen markiert."
-	print -u2 -- "Mit --force bewusst ersetzen oder Ziel manuell umbenennen."
+	ncpin_message "Kollision: $target ist nicht als ncpin-eigen markiert." \
+		"Conflict: $target is not marked as owned by ncpin." >&2
+	ncpin_message "Mit --force bewusst ersetzen oder Ziel manuell umbenennen." \
+		"Rename it manually or use --force to replace it." >&2
 	exit 1
 }
 
@@ -181,10 +199,12 @@ assert_replaceable_link() {
 	local target="$1"
 	if ! path_exists "$target" || is_owned_link "$target"; then return; fi
 	if [ "$FORCE" -eq 1 ]; then
-		print -u2 -- "WARNUNG: --force ersetzt fremdes CLI-Ziel: $target"
+		ncpin_message "WARNUNG: --force ersetzt fremdes CLI-Ziel: $target" \
+			"WARNING: --force will replace an unrelated CLI target: $target" >&2
 		return
 	fi
-	print -u2 -- "Kollision: $target gehoert nicht dieser ncpin-Installation."
+	ncpin_message "Kollision: $target gehoert nicht dieser ncpin-Installation." \
+		"Conflict: $target does not belong to this ncpin installation." >&2
 	exit 1
 }
 
@@ -209,7 +229,7 @@ if [ -z "$NOTARY_PROFILE" ]; then
 fi
 : "${NOTARY_PROFILE:=ncpin-notary}"
 NOTARIZE="${NCPIN_NOTARIZE:-1}"
-case "$NOTARIZE" in 0|1) ;; *) print -u2 -- "NCPIN_NOTARIZE muss 0 oder 1 sein"; exit 2 ;; esac
+case "$NOTARIZE" in 0|1) ;; *) ncpin_message "NCPIN_NOTARIZE muss 0 oder 1 sein" "NCPIN_NOTARIZE must be 0 or 1" >&2; exit 2 ;; esac
 
 # In /Applications liegen ausschliesslich Bundles mit angeheftetem
 # Notary-Ticket. Ein ad-hoc oder nur signierter Build darf dort nie landen —
@@ -236,7 +256,8 @@ is_protected_dir() {  # $1 = zu pruefendes Verzeichnis
 	protected="$(dir_identity "$PROTECTED_APPS")"
 	if [ -z "$protected" ]; then
 		if [ -e "$PROTECTED_APPS" ]; then
-			print -u2 -- "FEHLER: Identitaet von $PROTECTED_APPS konnte nicht ermittelt werden."
+			ncpin_message "FEHLER: Identitaet von $PROTECTED_APPS konnte nicht ermittelt werden." \
+				"ERROR: cannot determine the identity of $PROTECTED_APPS." >&2
 			exit 2
 		fi
 		return 1
@@ -251,10 +272,10 @@ is_protected_dir() {  # $1 = zu pruefendes Verzeichnis
 	return 1
 }
 
-reject_if_protected() {  # $1 = Pfad, $2 = Hinweistext
-	local ziel="$1" hinweis="$2"
+reject_if_protected() {  # $1 = Pfad, $2/$3 = Hinweistext (DE/EN)
+	local ziel="$1"
 	if is_protected_dir "$ziel"; then
-		print -u2 -- "$hinweis"
+		ncpin_message "$2" "$3" >&2
 		exit 2
 	fi
 }
@@ -272,17 +293,20 @@ reject_stage_install_overlap() {
 			output_entry="${output:h:A}/${output:t}"
 			# Den CLI-Link als Eintrag schützen, nicht nur sein dereferenziertes Ziel.
 			if [[ "$output_entry/" == "$installed_entry/"* || "$installed_entry/" == "$output_entry/"* ]]; then
-				print -u2 -- "FEHLER: --stage-only überschneidet sich mit Installationsziel $installed."
+				ncpin_message "FEHLER: --stage-only überschneidet sich mit Installationsziel $installed." \
+					"ERROR: --stage-only overlaps with the installation target $installed." >&2
 				exit 2
 			fi
 			PROTECTED_APPS="${installed:A}"
 			if is_protected_dir "$output"; then
-				print -u2 -- "FEHLER: --stage-only überschneidet sich mit Installationsziel $installed."
+				ncpin_message "FEHLER: --stage-only überschneidet sich mit Installationsziel $installed." \
+					"ERROR: --stage-only overlaps with the installation target $installed." >&2
 				exit 2
 			fi
 			PROTECTED_APPS="${output:A}"
 			if is_protected_dir "$installed"; then
-				print -u2 -- "FEHLER: --stage-only überschneidet sich mit Installationsziel $installed."
+				ncpin_message "FEHLER: --stage-only überschneidet sich mit Installationsziel $installed." \
+					"ERROR: --stage-only overlaps with the installation target $installed." >&2
 				exit 2
 			fi
 		done
@@ -299,7 +323,10 @@ if [ "$STAGE_ONLY" -eq 1 ]; then
 Dort liegen ausschliesslich installierte, notarisierte Bundles.
 Stattdessen:
   ./build.sh                          # baut nach build/ im Projektordner
-  ./install.sh                        # installiert notarisiert nach $APPS"
+  ./install.sh                        # installiert notarisiert nach $APPS" \
+"ERROR: --stage-only cannot build in $STAGE_DIR.
+Only installed, notarized bundles are allowed there.
+Use ./build.sh to build in the project’s build/ directory or ./install.sh to install notarized apps in $APPS."
 	reject_stage_install_overlap
 fi
 
@@ -315,7 +342,10 @@ if [ "$STAGE_ONLY" -eq 0 ]; then
 Dort liegen ausschliesslich notarisierte App-Bundles;
 Quick Actions und der CLI-Symlink gehoeren woandershin.
 Stattdessen NCPIN_SERVICES_DIR bzw. NCPIN_LINK_DIR auf ein
-eigenes Verzeichnis setzen (Standard: ~/Library/Services)."
+eigenes Verzeichnis setzen (Standard: ~/Library/Services)." \
+"ERROR: $ziel is inside /Applications ($PROTECTED_APPS).
+Only notarized app bundles are allowed there. Choose another location for Quick Actions and the CLI symlink.
+Set NCPIN_SERVICES_DIR or NCPIN_LINK_DIR to a separate directory."
 	done
 fi
 
@@ -325,14 +355,19 @@ fi
 if [ "$STAGE_ONLY" -eq 0 ] && target_needs_notary_ticket; then
 	if [ -z "$SIGN_ID" ] || [ "$NOTARIZE" != "1" ]; then
 		if [ -z "$SIGN_ID" ]; then
-			print -u2 -- "FEHLER: Kein Developer-ID-Zertifikat — ein ad-hoc signiertes Bundle darf nicht nach $APPS."
+			ncpin_message "FEHLER: Kein Developer-ID-Zertifikat — ein ad-hoc signiertes Bundle darf nicht nach $APPS." \
+				"ERROR: no Developer ID certificate. Cannot install an ad hoc signed bundle in $APPS." >&2
 		else
-			print -u2 -- "FEHLER: NCPIN_NOTARIZE=0 — ein unnotarisiertes Bundle darf nicht nach $APPS."
+			ncpin_message "FEHLER: NCPIN_NOTARIZE=0 — ein unnotarisiertes Bundle darf nicht nach $APPS." \
+				"ERROR: NCPIN_NOTARIZE=0. Cannot install an unnotarized bundle in $APPS." >&2
 		fi
-		print -u2 -- "Dort liegen ausschliesslich Bundles mit angeheftetem Notary-Ticket."
-		print -u2 -- "Stattdessen:"
-		print -u2 -- "  ./build.sh                          # nur bauen, Apps bleiben im Projektordner build/"
-		print -u2 -- "  NCPIN_APPS_DIR=<ziel> ./install.sh  # ausdruecklich gewaehltes anderes Ziel"
+		ncpin_message "Dort liegen ausschliesslich Bundles mit angeheftetem Notary-Ticket." \
+			"Only bundles with a stapled notarization ticket are allowed there." >&2
+		ncpin_message "Stattdessen:" "Other options:" >&2
+		ncpin_message "  ./build.sh                          # nur bauen, Apps bleiben im Projektordner build/" \
+			"  ./build.sh                          # build apps in the project’s build/ directory" >&2
+		ncpin_message "  NCPIN_APPS_DIR=<ziel> ./install.sh  # ausdruecklich gewaehltes anderes Ziel" \
+			"  NCPIN_APPS_DIR=<dir> ./install.sh   # choose a different installation directory" >&2
 		exit 2
 	fi
 fi
@@ -383,20 +418,23 @@ finish_install() {
 		fi
 		if [ -z "$new_id" ] || [ "$(artifact_identity "$destination")" != "$new_id" ] \
 				|| [ "$(artifact_identity "$stage")" != "$old_id" ]; then
-			print -u2 -- "FEHLER: Rollback durch veraendertes Ziel blockiert: $destination; Altstand: $stage"
+			ncpin_message "FEHLER: Rollback durch veraendertes Ziel blockiert: $destination; Altstand: $stage" \
+				"ERROR: target changed, blocking rollback: $destination. Previous version: $stage" >&2
 			result=1
 			continue
 		fi
 		if [ -n "$old_id" ]; then
 			if ! /usr/bin/python3 "$REPO/tools/atomic_replace.py" "$destination" "$stage"; then
-				print -u2 -- "FEHLER: Rollback fehlgeschlagen: $destination; Altstand: $stage"
+				ncpin_message "FEHLER: Rollback fehlgeschlagen: $destination; Altstand: $stage" \
+					"ERROR: rollback failed: $destination. Previous version: $stage" >&2
 				result=1
 				continue
 			fi
 			# Ein zweiter Austausch waehrend des Ruecktauschs darf kein
 			# fremdes Artefakt in der anschliessenden Bereinigung vernichten.
 			if [ "$(artifact_identity "$stage")" != "$new_id" ]; then
-				print -u2 -- "FEHLER: Fremdes Artefakt beim Rollback erhalten: $stage"
+				ncpin_message "FEHLER: Fremdes Artefakt beim Rollback erhalten: $stage" \
+					"ERROR: preserved unrelated item during rollback: $stage" >&2
 				result=1
 				continue
 			fi
@@ -471,31 +509,33 @@ build_app() {  # $1=action $2=label $3=app-pfad $4=bundle-id
 	# Schritt, sonst zerbricht die Bundle-Versiegelung.
 	/usr/bin/ditto "$NCPIN" "$app/Contents/Resources/ncpin"
 	chmod 0755 "$app/Contents/Resources/ncpin"
+	/usr/bin/python3 -B "$REPO/tools/localize_bundle.py" "$app" "$action"
 
 	if [ -n "$SIGN_ID" ]; then
 		codesign --force --options runtime --timestamp \
 			--entitlements "$REPO/apps/ncpin.entitlements" --sign "$SIGN_ID" "$app"
-		echo "   signiert (Developer ID): $(basename "$app")"
+		ncpin_message "   signiert (Developer ID): ${app:t}" "   signed (Developer ID): ${app:t}"
 	else
 		codesign --force --sign - "$app"
-		echo "   lokal ad-hoc signiert: $(basename "$app")"
+		ncpin_message "   lokal ad-hoc signiert: ${app:t}" "   signed locally (ad hoc): ${app:t}"
 	fi
 	codesign --verify --strict --deep "$app"
 }
 
 notarize_app() {
 	local app="$1" name tmp zip
-	name="$(basename "$app")"
+	name="${app:t}"
 	tmp="$BUILD/notary-${name:r}"
 	mkdir -p "$tmp"
 	zip="$tmp/$name.zip"
 	/usr/bin/ditto -c -k --keepParent "$app" "$zip"
-	echo "   notarisiere $name …"
+	ncpin_message "   notarisiere $name …" "   notarizing $name …"
 	xcrun notarytool submit "$zip" --keychain-profile "$NOTARY_PROFILE" --wait
 	xcrun stapler staple "$app"
 	xcrun stapler validate "$app"
 	spctl --assess --type execute -vv "$app"
-	echo "   notarisiert, gestapelt und von Gatekeeper akzeptiert: $name"
+	ncpin_message "   notarisiert, gestapelt und von Gatekeeper akzeptiert: $name" \
+		"   notarized, stapled and accepted by Gatekeeper: $name"
 }
 
 build_app local "Lokal halten" "$BUILT_APP1" "$BUNDLE_BASE.local"
@@ -515,21 +555,25 @@ build_app online "Speicher freigeben" "$BUILT_APP2" "$BUNDLE_BASE.online"
 /usr/bin/python3 "$REPO/quickactions/make_quickaction.py" \
 	online "Speicher freigeben (Nextcloud)" "$APP2/Contents/Resources/ncpin" \
 	"$BUILT_QA2" >/dev/null
+/usr/bin/python3 -B "$REPO/tools/localize_bundle.py" "$BUILT_QA1" local
+/usr/bin/python3 -B "$REPO/tools/localize_bundle.py" "$BUILT_QA2" online
 
 if [ -n "$SIGN_ID" ] && [ "$NOTARIZE" = "1" ]; then
 	notarize_app "$BUILT_APP1"
 	notarize_app "$BUILT_APP2"
 elif [ -n "$SIGN_ID" ]; then
-	echo "   Notarisierung explizit uebersprungen (NCPIN_NOTARIZE=0)."
+	ncpin_message "   Notarisierung explizit uebersprungen (NCPIN_NOTARIZE=0)." \
+		"   Notarization explicitly skipped (NCPIN_NOTARIZE=0)."
 else
-	echo "   Kein Developer-ID-Zertifikat: lokaler Ad-hoc-Build, kein Release."
+	ncpin_message "   Kein Developer-ID-Zertifikat: lokaler Ad-hoc-Build, kein Release." \
+		"   No Developer ID certificate. This local ad hoc build is for testing only."
 fi
 
 # Vor dem ersten Zielschreibzugriff alle gebauten Besitzmarker erneut pruefen.
-is_owned_tree "$BUILT_APP1" "$BUNDLE_BASE.local" || { print -u2 -- "Besitzmarker fehlt: $BUILT_APP1"; exit 1; }
-is_owned_tree "$BUILT_APP2" "$BUNDLE_BASE.online" || { print -u2 -- "Besitzmarker fehlt: $BUILT_APP2"; exit 1; }
-is_owned_tree "$BUILT_QA1" "$QA_BASE.local" || { print -u2 -- "Besitzmarker fehlt: $BUILT_QA1"; exit 1; }
-is_owned_tree "$BUILT_QA2" "$QA_BASE.online" || { print -u2 -- "Besitzmarker fehlt: $BUILT_QA2"; exit 1; }
+is_owned_tree "$BUILT_APP1" "$BUNDLE_BASE.local" || { ncpin_message "Besitzmarker fehlt: $BUILT_APP1" "Missing ownership marker: $BUILT_APP1" >&2; exit 1; }
+is_owned_tree "$BUILT_APP2" "$BUNDLE_BASE.online" || { ncpin_message "Besitzmarker fehlt: $BUILT_APP2" "Missing ownership marker: $BUILT_APP2" >&2; exit 1; }
+is_owned_tree "$BUILT_QA1" "$QA_BASE.local" || { ncpin_message "Besitzmarker fehlt: $BUILT_QA1" "Missing ownership marker: $BUILT_QA1" >&2; exit 1; }
+is_owned_tree "$BUILT_QA2" "$QA_BASE.online" || { ncpin_message "Besitzmarker fehlt: $BUILT_QA2" "Missing ownership marker: $BUILT_QA2" >&2; exit 1; }
 
 # Ausstieg fuer build.sh und release.sh: fertige Artefakte herausreichen, ohne
 # irgendetwas zu installieren. Bewusst NACH den Besitzmarker-Pruefungen, damit
@@ -537,12 +581,14 @@ is_owned_tree "$BUILT_QA2" "$QA_BASE.online" || { print -u2 -- "Besitzmarker feh
 if [ "$STAGE_ONLY" -eq 1 ]; then
 	reject_if_protected "$STAGE_DIR" \
 "FEHLER: --stage-only darf nicht nach $STAGE_DIR bauen.
-Dort liegen ausschliesslich installierte, notarisierte Bundles."
+Dort liegen ausschliesslich installierte, notarisierte Bundles." \
+"ERROR: --stage-only cannot build in $STAGE_DIR.
+Only installed, notarized bundles are allowed there."
 	reject_stage_install_overlap
 	/usr/bin/python3 -B "$REPO/tools/atomic_replace.py" --stage "$STAGE_DIR" "$PROTECTED_APPS" \
 		"$APP1" "$APP2" "$QA1" "$QA2" "$LINK" -- \
 		"$BUILT_APP1" "$BUILT_APP2" "$BUILT_QA1" "$BUILT_QA2"
-	echo "BUILD OK: $STAGE_DIR (nicht installiert)"
+	ncpin_message "BUILD OK: $STAGE_DIR (nicht installiert)" "BUILD OK: $STAGE_DIR (not installed)"
 	exit 0
 fi
 
@@ -553,8 +599,10 @@ fi
 if target_needs_notary_ticket; then
 	for artefakt in "$BUILT_APP1" "$BUILT_APP2"; do
 		if ! xcrun stapler validate "$artefakt" >/dev/null 2>&1; then
-			print -u2 -- "FEHLER: kein angeheftetes Notary-Ticket: ${artefakt:t}"
-			print -u2 -- "Installation nach $APPS abgebrochen; nichts veraendert."
+			ncpin_message "FEHLER: kein angeheftetes Notary-Ticket: ${artefakt:t}" \
+				"ERROR: no stapled notarization ticket: ${artefakt:t}" >&2
+			ncpin_message "Installation nach $APPS abgebrochen; nichts veraendert." \
+				"Installation in $APPS canceled. No changes were made." >&2
 			exit 1
 		fi
 	done
@@ -564,7 +612,9 @@ for ziel in "$SVC" "$LINKDIR"; do
 	reject_if_protected "$ziel" \
 "FEHLER: $ziel liegt in /Applications ($PROTECTED_APPS).
 Dort liegen ausschliesslich notarisierte App-Bundles;
-Quick Actions und der CLI-Symlink gehoeren woandershin."
+Quick Actions und der CLI-Symlink gehoeren woandershin." \
+"ERROR: $ziel is inside /Applications ($PROTECTED_APPS).
+Only notarized app bundles are allowed there. Choose another location for Quick Actions and the CLI symlink."
 done
 
 mkdir -p "$APPS" "$SVC" "$LINKDIR"
@@ -594,15 +644,19 @@ rollback_foreign_swapout() {  # $1=stage $2=ziel $3=besitzer (leer = CLI-Symlink
 		else
 			if is_owned_link "$stage"; then stage_is_own=1; fi
 		fi
-		print -u2 -- "Kollision: $destination wurde waehrend der Installation ersetzt."
+		ncpin_message "Kollision: $destination wurde waehrend der Installation ersetzt." \
+			"Conflict: $destination was replaced during installation." >&2
 		if [ "$stage_is_own" -eq 1 ]; then
 			remove_stage "$stage"
-			print -u2 -- "Das fremde Artefakt wurde zurueckgelegt; dieser Schritt wurde nicht installiert."
+			ncpin_message "Das fremde Artefakt wurde zurueckgelegt; dieser Schritt wurde nicht installiert." \
+				"Restored the unrelated item and skipped this installation step." >&2
 		else
-			print -u2 -- "Das Ziel wurde erneut fremd ersetzt; nicht geloescht: $stage"
+			ncpin_message "Das Ziel wurde erneut fremd ersetzt; nicht geloescht: $stage" \
+				"The target was replaced again. Preserved at $stage" >&2
 		fi
 	else
-		print -u2 -- "FEHLER: Ruecktausch fehlgeschlagen — fremdes Artefakt liegt unter $stage."
+		ncpin_message "FEHLER: Ruecktausch fehlgeschlagen — fremdes Artefakt liegt unter $stage." \
+			"ERROR: could not undo the swap. The unrelated item is at $stage." >&2
 	fi
 }
 
@@ -612,7 +666,8 @@ install_stage() {
 	new_id="$(artifact_identity "$stage")"
 	old_id="$(artifact_identity "$destination")"
 	if [ -z "$new_id" ]; then
-		print -u2 -- "FEHLER: Stage-Identitaet fehlt; nicht geloescht: $stage"
+		ncpin_message "FEHLER: Stage-Identitaet fehlt; nicht geloescht: $stage" \
+			"ERROR: missing staging identity. Preserved at $stage" >&2
 		end_swap
 		return 1
 	fi
@@ -635,10 +690,12 @@ install_stage() {
 		if [ "$stage_id" = "$new_id" ]; then
 			remove_stage "$stage"
 		else
-			print -u2 -- "FEHLER: Austauschzustand unklar; Stage erhalten: $stage"
+			ncpin_message "FEHLER: Austauschzustand unklar; Stage erhalten: $stage" \
+				"ERROR: unknown swap state. Staged item preserved at $stage" >&2
 		fi
 		if [ "$destination_id" != "$old_id" ]; then
-			print -u2 -- "FEHLER: Ziel waehrend des Austauschs veraendert: $destination"
+			ncpin_message "FEHLER: Ziel waehrend des Austauschs veraendert: $destination" \
+				"ERROR: target changed during the swap: $destination" >&2
 		fi
 		swap_result=1
 	fi
@@ -666,7 +723,7 @@ install_link() {
 	parent="$(dirname "$destination")"
 	stage="$parent/.ncpin-stage-link-$$-$RANDOM"
 	if path_exists "$stage"; then
-		print -u2 -- "FEHLER: Stage-Pfad existiert bereits: $stage"
+		ncpin_message "FEHLER: Stage-Pfad existiert bereits: $stage" "ERROR: staging path already exists: $stage" >&2
 		return 1
 	fi
 	ln -s "$NCPIN" "$stage"
@@ -679,10 +736,10 @@ install_tree "$BUILT_QA1" "$QA1" "$QA_BASE.local"
 install_tree "$BUILT_QA2" "$QA2" "$QA_BASE.online"
 install_link "$LINK"
 
-echo "1) CLI verlinkt: $LINK -> $NCPIN"
-echo "2) Apps installiert: $APP1"
+ncpin_message "1) CLI verlinkt: $LINK -> $NCPIN" "1) CLI linked: $LINK -> $NCPIN"
+ncpin_message "2) Apps installiert: $APP1" "2) Apps installed: $APP1"
 echo "                    $APP2"
-echo "3) Quick Actions installiert: $QA1"
+ncpin_message "3) Quick Actions installiert: $QA1" "3) Quick Actions installed: $QA1"
 echo "                             $QA2"
 
 if [ "${NCPIN_SKIP_REGISTRATION:-0}" != "1" ]; then
@@ -696,7 +753,7 @@ TX_COMMITTED=1
 
 case ":$PATH:" in
 	*":$LINKDIR:"*) ;;
-	*) echo "Hinweis: $LINKDIR ist nicht in PATH." ;;
+	*) ncpin_message "Hinweis: $LINKDIR ist nicht in PATH." "Note: $LINKDIR is not in PATH." ;;
 esac
 
 echo

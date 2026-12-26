@@ -24,6 +24,7 @@ import os
 import plistlib
 import subprocess
 import sys
+from pathlib import Path
 
 
 def uuid():
@@ -33,52 +34,62 @@ def uuid():
 
 
 def build(action, title, ncpin, out_bundle):
-    # Shell-Skript der Aktion: ncpin auf alle übergebenen Pfade ("$@"),
-    # danach kurze Notification als Rückmeldung.
+    # Automator kennt den Ort seines Workflows nicht. Sprachwahl und Texte
+    # deshalb einbetten, statt zur Laufzeit Dateien aus dem Repo zu lesen.
+    language = (Path(__file__).resolve().parents[1] / "tools/language.zsh").read_text()
     if action == "local":
-        note = "Download angefordert."
+        note = 'ncpin_message "Download angefordert." "Download requested."'
     else:
-        note = "Speicherfreigabe angefordert."
+        note = 'ncpin_message "Speicherfreigabe angefordert." "Request to free up space submitted."'
     confirmation = ""
     if action == "online":
-        dialog = ('try\n'
-                  'display dialog "Speicher in ausgewählten Ordnern freigeben?" & return & return & '
-                  '"Die Aktion wirkt rekursiv auf Dateien und alle Unterordner. Die Dateien bleiben in Nextcloud erhalten '
-                  'und müssen vor der nächsten lokalen Nutzung erneut heruntergeladen werden." '
-                  'buttons {"Abbrechen", "Speicher freigeben"} default button "Abbrechen" '
-                  'cancel button "Abbrechen" with icon caution\n'
-                  'return "confirm"\n'
-                  'on error number -128\nreturn "cancel"\nend try')
-        confirmation = (
-            'for selected in "$@"; do\n'
-            '  if [ -d "$selected" ]; then\n'
-            '    confirmed=$(/usr/bin/osascript -e %s) || exit 1\n'
-            '    [ "$confirmed" = "confirm" ] || exit 0\n'
-            '    break\n'
-            '  fi\n'
-            'done\n') % _q(dialog)
-    # Der Pfad zeigt in die installierte App (siehe install.sh). Fehlt sie, wuerde
-    # zsh nur "command not found" liefern und die Meldung unten "Fehler (Code
-    # 127)" anzeigen — daran erkennt niemand die Ursache. Deshalb vorher
-    # nachsehen und im Klartext sagen, was fehlt.
-    command = (
-        '#!/bin/zsh\n'
-        '# Eingabe kommt als Argumente (inputMethod=1).\n'
-        'ncpin=%s\n'
-        'if [ ! -f "$ncpin" ] || [ ! -r "$ncpin" ]; then\n'
-        '  /usr/bin/osascript -e \'display notification "Die zugehörige App fehlt — bitte ncpin neu installieren." with title "ncpin"\'\n'
-        '  exit 1\n'
-        'fi\n'
-        '%s'
-        '/usr/bin/python3 -B "$ncpin" %s "$@"\n'
-        'rc=$?\n'
-        'if [ $rc -eq 0 ]; then\n'
-        '  /usr/bin/osascript -e \'display notification "%s" with title "Nextcloud"\'\n'
-        'else\n'
-        '  /usr/bin/osascript -e \'display notification "Fehler (Code \'"$rc"\')" with title "ncpin"\'\n'
-        'fi\n'
-        'exit "$rc"\n'
-    ) % (_q(ncpin), confirmation, action, note)
+        dialog = """if (system attribute "NCPIN_LANGUAGE") is "de" then
+    set question to "Speicher in ausgewählten Ordnern freigeben?"
+    set explanation to "Die Aktion wirkt rekursiv auf Dateien und alle Unterordner. Die Dateien bleiben in Nextcloud erhalten und müssen vor der nächsten lokalen Nutzung erneut heruntergeladen werden."
+    set cancelLabel to "Abbrechen"
+    set releaseLabel to "Speicher freigeben"
+else
+    set question to "Free up space in the selected folders?"
+    set explanation to "This affects all files and subfolders. The files will remain in Nextcloud. You’ll need to download them again to use them locally."
+    set cancelLabel to "Cancel"
+    set releaseLabel to "Free Up Space"
+end if
+try
+    display dialog (question & return & return & explanation) with title releaseLabel buttons {cancelLabel, releaseLabel} default button cancelLabel cancel button cancelLabel with icon caution
+    return "confirm"
+on error number -128
+    return "cancel"
+end try"""
+        confirmation = """
+for selected in "$@"; do
+    if [ -d "$selected" ]; then
+        confirmed=$(/usr/bin/osascript -e %s) || exit 1
+        [ "$confirmed" = "confirm" ] || exit 0
+        break
+    fi
+done
+""" % _q(dialog)
+    # Nur feste Meldungen und der numerische Exit-Code gelangen in AppleScript.
+    command = r"""#!/bin/zsh
+%s
+ncpin=%s
+if [ ! -f "$ncpin" ] || [ ! -r "$ncpin" ]; then
+    note=$(ncpin_message "Die zugehörige App fehlt — bitte ncpin neu installieren." "The app is missing. Please reinstall ncpin.")
+    /usr/bin/osascript -e "display notification \"$note\" with title \"ncpin\""
+    exit 1
+fi
+%s
+/usr/bin/python3 -B "$ncpin" %s "$@"
+rc=$?
+if [ $rc -eq 0 ]; then
+    note=$(%s)
+    /usr/bin/osascript -e "display notification \"$note\" with title \"Nextcloud\""
+else
+    note=$(ncpin_message "Fehler (Code $rc)" "Error (code $rc)")
+    /usr/bin/osascript -e "display notification \"$note\" with title \"ncpin\""
+fi
+exit "$rc"
+""" % (language, _q(ncpin), confirmation, action, note)
 
     in_uuid, out_uuid, act_uuid = uuid(), uuid(), uuid()
 
@@ -229,6 +240,7 @@ def _q(s):
 
 if __name__ == "__main__":
     if len(sys.argv) != 5:
-        sys.stderr.write(__doc__)
+        sys.stderr.write(__doc__ if os.environ.get("NCPIN_LANGUAGE") == "de" else
+                         "Usage: make_quickaction.py <action> <menu title> <ncpin path> <output bundle>\n")
         sys.exit(2)
     build(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4])

@@ -44,6 +44,7 @@ class InstallerTest(unittest.TestCase):
         self.env = os.environ.copy()
         self.env.update({
             "HOME": self.home,
+            "NCPIN_LANGUAGE": "de",
             "TMPDIR": self.tmpdir,
             "PATH": "/usr/bin:/bin",
             "NCPIN_APPS_DIR": self.apps,
@@ -218,6 +219,43 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("errNum is -1712", decompiled.stdout)
         self.assertIn("errNum is -1728", decompiled.stdout)
         self.assertIn('selectionStatus is "empty"', decompiled.stdout)
+
+    def test_one_build_localizes_finder_names_and_actions_at_launch(self):
+        self.install_ok()
+        # -AppleLanguages setzt nur die Präferenzen dieses osascript-Prozesses.
+        # NSBundle muss bei [fr, de, en] die englischen Texte auswählen.
+        metadata = """
+use framework "Foundation"
+on run argv
+    set appBundle to current application's NSBundle's bundleWithPath:(item 1 of argv)
+    set serviceBundle to current application's NSBundle's bundleWithPath:(item 2 of argv)
+    set titleKey to item 3 of argv
+    set appName to appBundle's objectForInfoDictionaryKey:"CFBundleDisplayName"
+    set serviceName to serviceBundle's localizedStringForKey:titleKey value:"missing" table:"ServicesMenu"
+    return (appName as text) & linefeed & (serviceName as text)
+end run"""
+        script = """
+on run argv
+    set appScript to load script POSIX file (item 1 of argv)
+    tell appScript to return actionLabel()
+end run"""
+        for de, en in (("Lokal halten", "Keep Local"), ("Speicher freigeben", "Free Up Space")):
+            app = self.app(de + ".app")
+            service = self.workflow(de + " (Nextcloud).workflow")
+            key = self.plist(service)["NSServices"][0]["NSMenuItem"]["default"]
+            self.assertEqual(key, en + " (Nextcloud)")
+            main = os.path.join(app, "Contents/Resources/Scripts/main.scpt")
+            for languages, expected in (("(de-CH,en)", de), ("(en-GB,de)", en),
+                                        ("(fr-FR,de-DE,en)", en)):
+                with self.subTest(app=de, languages=languages):
+                    for code, arguments, labels in (
+                            (metadata, [app, service, key], [expected, expected + " (Nextcloud)"]),
+                            (script, [main], [expected])):
+                        result = subprocess.run(
+                            ["/usr/bin/osascript", "-e", code, *arguments, "-AppleLanguages", languages],
+                            text=True, capture_output=True, timeout=10)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.splitlines(), labels)
 
     def test_quick_actions_call_the_cli_inside_the_installed_app(self):
         """Die Quick Actions duerfen nicht den Repo-Pfad des Build-Macs rufen.

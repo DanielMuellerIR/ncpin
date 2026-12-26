@@ -7,16 +7,23 @@ eingebettete Kopie zur Laufzeit im eigenen Bundle. So steht in einem
 ausgelieferten Droplet kein absoluter Pfad des Build-Macs.
 """
 
+import os
 import sys
+
+
+def tr(de, en):
+    return de if os.environ.get("NCPIN_LANGUAGE") == "de" else en
 
 
 def render(template, action, label):
     if action not in ("local", "online"):
-        raise ValueError("Ungültige Aktion: %s" % action)
+        raise ValueError(tr("Ungültige Aktion: %s", "Invalid action: %s") % action)
     if "\n" in label or "\r" in label:
-        raise ValueError("Zeilenumbrüche sind im Label nicht erlaubt")
+        raise ValueError(tr("Zeilenumbrüche sind im Label nicht erlaubt",
+                            "Labels cannot contain line breaks"))
     if '"' in label or "\\" in label:
-        raise ValueError('Anführungszeichen und Backslash sind im Label nicht erlaubt')
+        raise ValueError(tr("Anführungszeichen und Backslash sind im Label nicht erlaubt",
+                            "Labels cannot contain double quotes or backslashes"))
     return (template
             .replace("@@ACTION@@", action)
             .replace("@@LABEL@@", label))
@@ -24,7 +31,8 @@ def render(template, action, label):
 
 def main(argv):
     if len(argv) != 4:
-        sys.stderr.write("Aufruf: render_applescript.py <vorlage> <action> <label> <ausgabe>\n")
+        sys.stderr.write(tr("Aufruf: render_applescript.py <vorlage> <action> <label> <ausgabe>\n",
+                            "Usage: render_applescript.py <template> <action> <label> <output>\n"))
         return 2
     template_path, action, label, output_path = argv
     with open(template_path, "r", encoding="utf-8") as handle:

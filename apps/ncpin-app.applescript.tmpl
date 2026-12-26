@@ -18,7 +18,29 @@ use framework "Foundation"
 use scripting additions
 
 property ncAction : "@@ACTION@@"   -- "local" oder "online"
-property ncLabel : "@@LABEL@@"     -- Anzeigetext für Meldungen
+-- Nur der erste Eintrag zählt, auch bei Deutsch als Zweitsprache.
+on languageCode()
+	try
+		set preferred to current application's NSLocale's preferredLanguages()
+		set primary to (preferred's firstObject()) as text
+		if primary is "de" or primary starts with "de-" or primary starts with "de_" then return "de"
+	end try
+	return "en"
+end languageCode
+
+on localizedText(germanText, englishText)
+	if my languageCode() is "de" then return germanText
+	return englishText
+end localizedText
+
+on actionLabel()
+	if ncAction is "local" then return my localizedText("@@LABEL@@", "Keep Local")
+	return my localizedText("@@LABEL@@", "Free Up Space")
+end actionLabel
+
+on cliCommand()
+	return "NCPIN_LANGUAGE=" & my languageCode() & " /usr/bin/python3 -B " & quoted form of my ncpinPath()
+end cliCommand
 
 -- Pfad zur ncpin-CLI. Die CLI liegt IM eigenen App-Bundle unter
 -- Contents/Resources/ncpin (install.sh legt sie beim Bauen dort ab). Der Pfad
@@ -42,7 +64,6 @@ on runNcpin(posixPaths)
 		return
 	end if
 	if not my confirmRecursiveRelease(posixPaths) then return
-	set ncpin to my ncpinPath()
 	set argline to ""
 	repeat with p in posixPaths
 		set argline to argline & " " & quoted form of (p as text)
@@ -50,7 +71,7 @@ on runNcpin(posixPaths)
 	-- Die App bestätigt den Auftrag, nicht den fertigen Download. --wait würde
 	-- große Downloads blockierend abwarten und trotz laufendem Sync Fehler melden.
 	-- System-Python und -B erhalten die versiegelte, portable Bundle-Kopie.
-	set commandPrefix to "/usr/bin/python3 -B " & quoted form of ncpin & " " & ncAction
+	set commandPrefix to my cliCommand() & " " & ncAction
 	set objectCount to count of posixPaths
 	set singleDownload to ncAction is "local" and objectCount is 1
 	set options to ""
@@ -103,8 +124,11 @@ on parsePinError(errMsg)
 end parsePinError
 
 on confirmNextcloudDownload(filePath)
+	set cancelLabel to my localizedText("Abbrechen", "Cancel")
+	set downloadLabel to my localizedText("Mit Nextcloud laden", "Download with Nextcloud")
+	set explanation to my localizedText("Der Platzhalter stimmt nicht mehr mit Nextclouds Sync-Journal überein. Nextcloud kann die Datei direkt herunterladen und danach öffnen.", "The placeholder no longer matches Nextcloud’s sync journal. Nextcloud can download the file directly and may open it afterwards.")
 	try
-		display dialog "Der Platzhalter stimmt nicht mehr mit Nextclouds Sync-Journal überein. Nextcloud kann die Datei direkt herunterladen und danach öffnen." & return & return & filePath with title ncLabel buttons {"Abbrechen", "Mit Nextcloud laden"} default button "Mit Nextcloud laden" cancel button "Abbrechen" with icon caution
+		display dialog (explanation & return & return & filePath) with title (my actionLabel()) buttons {cancelLabel, downloadLabel} default button downloadLabel cancel button cancelLabel with icon caution
 		return true
 	on error number -128
 		return false
@@ -112,13 +136,16 @@ on confirmNextcloudDownload(filePath)
 end confirmNextcloudDownload
 
 on showPinError(errMsg)
-	display dialog errMsg with title ncLabel buttons {"OK"} default button "OK" with icon caution
+	display dialog errMsg with title (my actionLabel()) buttons {"OK"} default button "OK" with icon caution
 end showPinError
 
 on notifySubmitted(objectCount)
-	set objectLabel to "Objekt"
-	if objectCount is not 1 then set objectLabel to "Objekte"
-	display notification (ncLabel & ": " & objectCount & " " & objectLabel & " beauftragt. Nextcloud arbeitet im Hintergrund weiter.") with title "Nextcloud"
+	if objectCount is 1 then
+		set detail to my localizedText("1 Objekt beauftragt. Nextcloud arbeitet im Hintergrund weiter.", "Request submitted for 1 item. Nextcloud will continue in the background.")
+	else
+		set detail to my localizedText((objectCount as text) & " Objekte beauftragt. Nextcloud arbeitet im Hintergrund weiter.", "Request submitted for " & objectCount & " items. Nextcloud will continue in the background.")
+	end if
+	display notification (my actionLabel() & ": " & detail) with title "Nextcloud"
 end notifySubmitted
 
 on confirmRecursiveRelease(posixPaths)
@@ -127,7 +154,10 @@ on confirmRecursiveRelease(posixPaths)
 		set isFolder to do shell script "/bin/test -d " & quoted form of (p as text) & " && /usr/bin/printf yes || /usr/bin/true"
 		if isFolder is "yes" then
 			try
-				display dialog "Speicher in ausgewählten Ordnern freigeben?" & return & return & "Die Aktion wirkt rekursiv auf Dateien und alle Unterordner. Die Dateien bleiben in Nextcloud erhalten und müssen vor der nächsten lokalen Nutzung erneut heruntergeladen werden." buttons {"Abbrechen", "Speicher freigeben"} default button "Abbrechen" cancel button "Abbrechen" with icon caution
+				set cancelLabel to my localizedText("Abbrechen", "Cancel")
+				set question to my localizedText("Speicher in ausgewählten Ordnern freigeben?", "Free up space in the selected folders?")
+				set explanation to my localizedText("Die Aktion wirkt rekursiv auf Dateien und alle Unterordner. Die Dateien bleiben in Nextcloud erhalten und müssen vor der nächsten lokalen Nutzung erneut heruntergeladen werden.", "This affects all files and subfolders. The files will remain in Nextcloud. You’ll need to download them again to use them locally.")
+				display dialog (question & return & return & explanation) with title (my actionLabel()) buttons {cancelLabel, my actionLabel()} default button cancelLabel cancel button cancelLabel with icon caution
 				return true
 			on error number -128
 				return false
@@ -171,14 +201,21 @@ end run
 -- Erklaert Finder-Fehler mit einem nutzbaren CLI-/Droplet-Fallback.
 on showFinderProblem(problemKind)
 	if problemKind is "denied" then
-		display dialog "Finder-Zugriff wurde verweigert." & return & return & "Erlaube der App unter Systemeinstellungen > Datenschutz & Sicherheit > Automation den Finder-Zugriff. Alternativ nutze die ncpin-CLI oder ziehe Objekte direkt auf die App." buttons {"OK"} default button "OK" with icon caution
+		set problem to my localizedText("Finder-Zugriff wurde verweigert.", "Access to Finder was denied.")
+		set advice to my localizedText("Erlaube der App unter Systemeinstellungen > Datenschutz & Sicherheit > Automation den Finder-Zugriff.", "Allow this app to control Finder in System Settings > Privacy & Security > Automation.")
 	else if problemKind is "timeout" then
-		display dialog "Der Finder antwortet nicht innerhalb von 5 Sekunden." & return & return & "Versuche es nach einem Finder-Neustart erneut. Bis dahin kannst du die ncpin-CLI nutzen oder Objekte direkt auf die App ziehen." buttons {"OK"} default button "OK" with icon caution
+		set problem to my localizedText("Der Finder antwortet nicht innerhalb von 5 Sekunden.", "Finder did not respond within 5 seconds.")
+		set advice to my localizedText("Starte den Finder neu und versuche es erneut.", "Restart Finder and try again.")
 	else if problemKind is "no-window" then
-		display dialog "Kein Finder-Fenster offen." & return & return & "Öffne einen Nextcloud-Ordner. Alternativ nutze die ncpin-CLI oder ziehe Objekte direkt auf die App." buttons {"OK"} default button "OK" with icon caution
+		set problem to my localizedText("Kein Finder-Fenster offen.", "No Finder window is open.")
+		set advice to my localizedText("Öffne einen Nextcloud-Ordner.", "Open a Nextcloud folder.")
 	else
-		display dialog "Der Finder konnte nicht gelesen werden." & return & return & "Nutze vorerst die ncpin-CLI oder ziehe Objekte direkt auf die App." buttons {"OK"} default button "OK" with icon caution
+		set problem to my localizedText("Der Finder konnte nicht gelesen werden.", "Could not read the Finder selection.")
+		set advice to ""
 	end if
+	set alternative to my localizedText("Alternativ nutze die ncpin-CLI oder ziehe Objekte direkt auf die App.", "You can also use the ncpin command line or drag items directly onto the app.")
+	if advice is not "" then set advice to advice & " "
+	my showPinError(problem & return & return & advice & alternative)
 end showFinderProblem
 
 -- Aktuelle Finder-Auswahl als {Status, POSIX-Pfade}. Status ist "ok", "empty",
@@ -239,10 +276,9 @@ on pickFromFrontWindow()
 	-- Inhalt vom ncpin selbst listen lassen ('ncpin list'): das strippt den
 	-- .nextcloud-Suffix fuer die Anzeige und kennt den Nextcloud-Ordner-Guard.
 	-- Eine logische Bezeichnung je Zeile -> 'paragraphs of'.
-	set ncpin to my ncpinPath()
 	set rawList to ""
 	try
-		set rawList to do shell script "/usr/bin/python3 -B " & quoted form of ncpin & " list " & quoted form of folderPath
+		set rawList to do shell script my cliCommand() & " list " & quoted form of folderPath
 	on error errMsg number errNum
 		-- errMsg enthaelt die Original-Fehlermeldung von ncpin (z.B. "Ordner nicht gefunden"
 		-- oder "nicht in einem Nextcloud-Ordner"), daher direkt anzeigen statt pauschale Meldung.
@@ -250,11 +286,12 @@ on pickFromFrontWindow()
 		return {}
 	end try
 	if rawList is "" then
-		display notification "Ordner ist leer." with title "Nextcloud"
+		display notification (my localizedText("Ordner ist leer.", "The folder is empty.")) with title "Nextcloud"
 		return {}
 	end if
 	set dispNames to paragraphs of rawList
-	set chosen to (choose from list dispNames with prompt (ncLabel & " — Objekte im Ordner auswählen:") with multiple selections allowed without empty selection allowed)
+	set pickerPrompt to my actionLabel() & my localizedText(" — Objekte im Ordner auswählen:", " — Select items in the folder:")
+	set chosen to (choose from list dispNames with prompt pickerPrompt OK button name "OK" cancel button name (my localizedText("Abbrechen", "Cancel")) with multiple selections allowed without empty selection allowed)
 	if chosen is false then
 		-- Abbrechen oder Esc
 		return {}
