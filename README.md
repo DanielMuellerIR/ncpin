@@ -66,13 +66,13 @@ Choose one of these instead:
 
 ```sh
 ./build.sh                            # apps stay in the project folder build/
-NCPIN_APPS_DIR=<dir> ./install.sh     # explicitly chosen target, e.g. ~/Applications
+NCPIN_APPS_DIR="$HOME/Applications" ./install.sh  # install the apps for your user account
 ```
 
 The build and release scripts leave installed apps alone.
 
 ```sh
-./build.sh [target-dir]           # build only → build/ (default)
+./build.sh ./build-test           # build in a directory of your choice
 ./release.sh                      # signed and notarized build/dmg/ncpin.dmg
 ./release.sh --no-finder-layout   # skip the Finder window layout (headless)
 ```

@@ -71,14 +71,14 @@ einschließlich Alias-Pfaden. Stattdessen:
 
 ```sh
 ./build.sh                            # Apps bleiben im Projektordner build/
-NCPIN_APPS_DIR=<ziel> ./install.sh    # ausdrücklich gewähltes Ziel, z.B. ~/Applications
+NCPIN_APPS_DIR="$HOME/Applications" ./install.sh  # Apps im eigenen Benutzerordner installieren
 ```
 
 Die Skripte für einen reinen Build oder ein DMG lassen die installierten
 Apps unberührt.
 
 ```sh
-./build.sh [zielordner]           # nur bauen → build/ (Default)
+./build.sh ./build-test           # nur bauen, mit eigenem Zielordner
 ./release.sh                      # signiertes und notarisiertes build/dmg/ncpin.dmg
 ./release.sh --no-finder-layout   # ohne Finder-Fensterlayout (headless)
 ```
