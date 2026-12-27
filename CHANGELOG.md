@@ -4,6 +4,10 @@
 
 `ncpin --version` shows the version of the program you are running.
 
+## 1.4.2 (2026-12-28)
+
+Both macOS apps include the full MIT license text.
+
 ## 1.4.0 (2026-12-26)
 
 ncpin adds English to the apps, Finder Quick Actions, command line and installer. ncpin uses German when

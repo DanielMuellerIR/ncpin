@@ -1738,7 +1738,7 @@ def build_parser():
                   "  ncpin doctor                             # check the client and socket"),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("--version", action="version", version="ncpin 1.4.0",
+    ap.add_argument("--version", action="version", version="ncpin 1.4.2",
                     help=tr("Version anzeigen und beenden", "show version and exit"))
     ap.set_defaults(paths=[], json=False, quiet=False, socket=None,
                     wait=False, timeout=30.0, open_with_nextcloud=False)

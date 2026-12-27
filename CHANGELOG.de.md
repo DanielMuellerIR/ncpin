@@ -4,6 +4,10 @@
 
 `ncpin --version` zeigt die Version des ausgeführten Programms.
 
+## 1.4.2 (2026-12-28)
+
+Beide macOS-Apps enthalten den vollständigen Text der MIT-Lizenz.
+
 ## 1.4.0 (2026-12-26)
 
 ncpin ergänzt Englisch in beiden Apps, den Finder-Schnellaktionen, der CLI und dem Installer. Steht
