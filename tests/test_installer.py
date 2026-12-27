@@ -26,7 +26,7 @@ class InstallerTest(unittest.TestCase):
         # Leerzeichen und Apostroph decken beide kritischen Quoting-Faelle ab.
         self.copy = os.path.join(self.root, "Kopie mit Leerraum und O'Brien")
         os.makedirs(self.copy)
-        for filename in ("install.sh", "ncpin"):
+        for filename in ("install.sh", "ncpin", "LICENSE"):
             shutil.copy2(os.path.join(REPO, filename), self.copy)
         for directory in ("apps", "quickactions", "tools"):
             shutil.copytree(os.path.join(REPO, directory),
@@ -519,6 +519,12 @@ end run"""
         for name in ("Lokal halten.app", "Speicher freigeben.app",
                      "Lokal halten (Nextcloud).workflow", "Speicher freigeben (Nextcloud).workflow"):
             self.assertTrue(os.path.isdir(os.path.join(stage, name)))
+        with open(os.path.join(REPO, "LICENSE"), "rb") as source:
+            license_text = source.read()
+        for name in ("Lokal halten.app", "Speicher freigeben.app"):
+            license_path = os.path.join(stage, name, "Contents", "Resources", "LICENSE")
+            with self.subTest(app=name), open(license_path, "rb") as bundled:
+                self.assertEqual(bundled.read(), license_text)
         self.assertEqual(os.listdir(self.apps), [])
         self.assertEqual(os.listdir(self.services), [])
         self.assertEqual(os.listdir(self.links), [])

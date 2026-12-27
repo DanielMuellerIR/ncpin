@@ -508,6 +508,7 @@ build_app() {  # $1=action $2=label $3=app-pfad $4=bundle-id
 	# Zwingend VOR dem Signieren: Signieren bleibt der letzte inhaltsaendernde
 	# Schritt, sonst zerbricht die Bundle-Versiegelung.
 	/usr/bin/ditto "$NCPIN" "$app/Contents/Resources/ncpin"
+	cp "$REPO/LICENSE" "$app/Contents/Resources/LICENSE"
 	chmod 0755 "$app/Contents/Resources/ncpin"
 	/usr/bin/python3 -B "$REPO/tools/localize_bundle.py" "$app" "$action"
 
