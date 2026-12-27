@@ -3,6 +3,7 @@
 
 import importlib.util
 import os
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,7 +65,7 @@ class StagingTests(unittest.TestCase):
 
     def test_failed_copy_cleans_partial_tree_and_retry_succeeds(self):
         def fail_copy(args, **kwargs):
-            partial = Path(args[-1])
+            partial = Path(args[-1]).resolve()
             (partial / "partial").write_text("incomplete")
             raise self.helper.subprocess.CalledProcessError(1, args, stderr="injected ditto failure")
 
@@ -78,7 +79,7 @@ class StagingTests(unittest.TestCase):
 
     def test_copy_failure_preserves_an_unregistered_entry(self):
         def fail_copy(args, **kwargs):
-            partial = Path(args[-1])
+            partial = Path(args[-1]).resolve()
             (partial / "partial").write_text("incomplete")
             (partial.parent / "unregistered").write_text("preserve")
             raise self.helper.subprocess.CalledProcessError(1, args)
@@ -101,7 +102,7 @@ class StagingTests(unittest.TestCase):
             if first_copy is not None:
                 raise self.helper.subprocess.CalledProcessError(1, args)
             result = run(args, **kwargs)
-            first_copy = args[-1]
+            first_copy = str(Path(args[-1]).resolve().relative_to(self.stage))
             return result
 
         def observed_identity(path):
@@ -208,6 +209,58 @@ class StagingTests(unittest.TestCase):
         for source in self.sources:
             self.assertEqual((self.stage / Path(source).name / "data").read_text(), "previous")
         self.assert_installation_unchanged()
+
+    def test_replacement_before_ditto_keeps_same_named_foreign_file(self):
+        run = self.helper.subprocess.run
+        saved = self.root / "original"
+        name = Path(self.sources[0]).name
+
+        def replace_before_copy(args, **kwargs):
+            if saved.exists():
+                return run(args, **kwargs)
+            holding, = self.stage.iterdir()
+            bundle = holding / name
+            bundle.rename(saved)
+            bundle.mkdir()
+            (bundle / "data").write_text("foreign")
+            return run(args, **kwargs)
+
+        with mock.patch.object(self.helper.subprocess, "run", side_effect=replace_before_copy):
+            with self.assertRaisesRegex(RuntimeError, "Zwischenstand prüfen unter"):
+                self.run_stage()
+        holding, = self.stage.iterdir()
+        self.assertEqual((holding / name / "data").read_text(), "foreign")
+        self.assertEqual((saved / "data").read_text(), "new")
+        self.assert_installation_unchanged()
+
+    def test_signal_after_mkdir_rolls_back_before_copy(self):
+        mkdir = os.mkdir
+        self.stage.mkdir()
+
+        def interrupt(signum, _frame):
+            raise SystemExit(128 + signum)
+
+        for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            previous = signal.signal(signum, interrupt)
+            try:
+                for at_holding in (True, False):
+                    def mkdir_then_interrupt(path, *args, **kwargs):
+                        mkdir(path, *args, **kwargs)
+                        target = Path(path).name
+                        if (target.startswith(".ncpin-build-") if at_holding
+                                else target == Path(self.sources[0]).name):
+                            signal.raise_signal(signum)
+
+                    with self.subTest(signal=signum, holding=at_holding), \
+                            mock.patch.object(os, "mkdir", side_effect=mkdir_then_interrupt), \
+                            mock.patch.object(self.helper.subprocess, "run") as copy:
+                        with self.assertRaises(SystemExit) as caught:
+                            self.run_stage()
+                        self.assertEqual(caught.exception.code, 128 + signum)
+                        copy.assert_not_called()
+                        self.assertEqual(list(self.stage.iterdir()), [])
+            finally:
+                signal.signal(signum, previous)
 
     def test_interrupted_copy_cleans_partial_tree(self):
         def interrupt(args, **kwargs):

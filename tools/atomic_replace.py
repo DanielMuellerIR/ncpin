@@ -10,6 +10,7 @@ Existenzpruefung und Rename doch noch ein fremdes Ziel auf, bricht der Kernel
 mit EEXIST ab, statt es still zu ersetzen — der Installer sieht die Kollision.
 """
 
+from contextlib import contextmanager
 import ctypes
 import fcntl
 import os
@@ -23,6 +24,17 @@ import tempfile
 
 RENAME_SWAP = 0x00000002
 RENAME_EXCL = 0x00000004
+INTERRUPTS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+@contextmanager
+def _defer_interrupts():
+    """Erst abbrechen, wenn der Rückzug alle erzeugten Namen und Identitäten kennt."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPTS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def tr(de, en):
@@ -120,6 +132,20 @@ def _entry_identity(path):
     return status.st_dev, status.st_ino
 
 
+@contextmanager
+def _checked_directory(parent_fd, name, expected):
+    """Öffnet eine einzelne Komponente relativ zum geprüften Elternordner."""
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    try:
+        status = os.fstat(fd)
+        if (status.st_dev, status.st_ino) != expected:
+            raise RuntimeError(tr("Staging-Verzeichnis wurde ersetzt: %s",
+                                  "Staging directory replaced: %s") % name)
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def stage_artifacts(destination, protected, installed, sources):
     """Kopiert relativ zum fest geöffneten Stage-Verzeichnis.
 
@@ -202,8 +228,7 @@ def stage_artifacts(destination, protected, installed, sources):
             raise RuntimeError(tr("In dieses Stage-Verzeichnis wird bereits gebaut: %s",
                                   "Another build is already using this staging directory: %s") % original) from None
         validate()
-        holding = os.path.basename(tempfile.mkdtemp(prefix=".ncpin-build-", dir="."))
-        holding_identity = _entry_identity(holding)
+        holding = holding_identity = None
 
         def validate_holding():
             validate()
@@ -213,18 +238,28 @@ def stage_artifacts(destination, protected, installed, sources):
 
         prepared, exchanges = [], []
         try:
-            for source, name in zip(sources, names):
-                validate_holding()
-                artifact = os.path.join(holding, name)
-                # Auch ein bei ditto abgebrochener Bundle-Baum darf nur mit
-                # seiner vor dem Kopieren erfassten Identität entfernt werden.
-                os.mkdir(artifact)
-                new_identity = _entry_identity(artifact)
-                if new_identity is None:
-                    raise RuntimeError(tr("Staging-Kopie fehlt: %s", "Missing staged copy: %s") % name)
-                prepared.append((artifact, name, new_identity))
-                subprocess.run(["/usr/bin/ditto", source, artifact], check=True)
-                validate_holding()
+            with _defer_interrupts():
+                holding = os.path.basename(tempfile.mkdtemp(prefix=".ncpin-build-", dir="."))
+                holding_identity = _entry_identity(holding)
+            with _checked_directory(fd, holding, holding_identity) as holding_fd:
+                for source, name in zip(sources, names):
+                    validate_holding()
+                    artifact = os.path.join(holding, name)
+                    with _defer_interrupts():
+                        os.mkdir(name, dir_fd=holding_fd)
+                        status = os.stat(name, dir_fd=holding_fd, follow_symlinks=False)
+                        new_identity = status.st_dev, status.st_ino
+                        prepared.append((artifact, name, new_identity))
+                    # ditto führt bestehende Bäume zusammen. Ein ausgetauschter
+                    # Name darf es deshalb schon beim Kopieren nicht umleiten.
+                    with _checked_directory(holding_fd, name, new_identity) as bundle_fd:
+                        try:
+                            os.fchdir(bundle_fd)
+                            subprocess.run(["/usr/bin/ditto", source, "."], check=True)
+                        finally:
+                            with _defer_interrupts():
+                                os.fchdir(fd)
+                    validate_holding()
 
             for artifact, target, new_identity in prepared:
                 validate_holding()
@@ -239,6 +274,8 @@ def stage_artifacts(destination, protected, installed, sources):
                                           "Staging destination replaced: %s") % target)
             validate_holding()
         except BaseException as failure:
+            if holding_identity is None:
+                raise
             problems = []
             for artifact, target, new_identity, old_identity in reversed(exchanges):
                 try:
@@ -359,6 +396,6 @@ if __name__ == "__main__":
     def interrupted(signum, _frame):
         raise SystemExit(128 + signum)
 
-    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for signum in INTERRUPTS:
         signal.signal(signum, interrupted)
     sys.exit(main(sys.argv[1:]))

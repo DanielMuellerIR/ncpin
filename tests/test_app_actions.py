@@ -2,6 +2,7 @@
 """Der kompilierte App-Handler übergibt Aufträge ohne Download-Wartephase."""
 
 import json
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -11,9 +12,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 
+def app_source(action, label):
+    render = runpy.run_path(str(REPO / 'apps/render_applescript.py'))['render']
+    return render((REPO / 'apps/ncpin-app.applescript.tmpl').read_text(), action, label)
+
+
 class AppActionTests(unittest.TestCase):
     def test_compiled_handlers_submit_without_wait_and_preserve_paths(self):
-        template = (REPO / 'apps/ncpin-app.applescript.tmpl').read_text()
         with tempfile.TemporaryDirectory(prefix='ncpin-app-action-') as tmp:
             root = Path(tmp)
             recorded = root / 'arguments.json'
@@ -24,7 +29,7 @@ class AppActionTests(unittest.TestCase):
             paths = [str(root / "Datei O'Brien.txt"), str(root / 'Zweite Datei.txt')]
             for action in ('local', 'online'):
                 with self.subTest(action=action):
-                    source = template.replace('@@ACTION@@', action).replace('@@LABEL@@', action)
+                    source = app_source(action, action)
                     # Nur die Bundle-Auflösung wird ersetzt; der produktive
                     # Auftrags-Handler samt Shell-Quoting läuft unverändert.
                     start = source.index('on ncpinPath()')
@@ -51,8 +56,7 @@ class AppActionTests(unittest.TestCase):
                     recorded.unlink()
 
     def test_compiled_online_handler_reports_folder_failure(self):
-        source = (REPO / 'apps/ncpin-app.applescript.tmpl').read_text()
-        source = source.replace('@@ACTION@@', 'online').replace('@@LABEL@@', 'Speicher freigeben')
+        source = app_source('online', 'Speicher freigeben')
         with tempfile.TemporaryDirectory(prefix='ncpin-app-online-') as tmp:
             root = Path(tmp)
             folder = root / "Ordner O'Brien"
@@ -88,8 +92,7 @@ class AppActionTests(unittest.TestCase):
             self.assertIn(str(folder) + ' — Datei noch nicht synchronisiert', result.stderr)
 
     def test_compiled_local_handler_retries_only_after_confirmation(self):
-        source = (REPO / 'apps/ncpin-app.applescript.tmpl').read_text()
-        source = source.replace('@@ACTION@@', 'local').replace('@@LABEL@@', 'Lokal halten')
+        source = app_source('local', 'Lokal halten')
         with tempfile.TemporaryDirectory(prefix='ncpin-app-recovery-') as tmp:
             root = Path(tmp)
             calls = root / 'calls.jsonl'

@@ -63,7 +63,7 @@ class MeasurementTests(unittest.TestCase):
     def test_measure_preserves_every_run_result(self):
         results = [
             (0.2, 1, "", "kaputt"),
-            (0.1, 0, "lokal /fixture", ""),
+            status_result("local"),
         ]
         with mock.patch.object(self.bench, "run_ncpin", side_effect=results):
             measured = self.bench.measure(["runner"], ["status", "/fixture"], 2)
@@ -81,8 +81,8 @@ class MeasurementTests(unittest.TestCase):
     def test_status_folder_and_list_validate_every_sample(self):
         status = {
             "samples": [
-                {"rc": 0, "stdout": "lokal /folder", "stderr": ""},
-                {"rc": 1, "stdout": "lokal /folder", "stderr": "Fehler"},
+                {"rc": 0, "stdout": status_result("local")[2], "stderr": ""},
+                {"rc": 1, "stdout": status_result("local")[2], "stderr": "Fehler"},
             ]
         }
         listing = {
@@ -102,10 +102,27 @@ class MeasurementTests(unittest.TestCase):
                                        {"rc": 0, "stdout": wrong}]}
                 self.assertFalse(self.bench.validate_measurement("list-folder", listing, expected_names=expected))
 
+    def test_invalid_status_is_never_a_mixed_folder(self):
+        valid = json.loads(status_result("unknown")[2])[0]
+        for output in ("unknown /folder", "null", "[]", "[null]", json.dumps(valid),
+                       json.dumps([valid, valid]), json.dumps([dict(valid, error="failed")]),
+                       json.dumps([dict(valid, op="online")]), json.dumps([dict(valid, state=[])]),
+                       json.dumps([{"state": "unknown"}])):
+            with self.subTest(output=output):
+                measurement = {"samples": [{"rc": 0, "stdout": output}]}
+                self.assertFalse(self.bench.validate_measurement("status-folder", measurement))
+                self.assertEqual(measurement["state"], "?")
+
+    def test_clean_runner_without_override_sets_language_before_measurement(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            runner = self.bench.build_runner(self.bench.GUI_PYTHON, clean_env=True)
+        self.assertIn("NCPIN_LANGUAGE=en", runner)
+        self.assertEqual(runner[-3:], ["/usr/bin/python3", "-B", self.bench.NCPIN])
+
     def test_mixed_folder_unknown_is_valid_but_unknown_file_is_not(self):
         folder = {
             "samples": [
-                {"rc": 0, "stdout": "unbekannt /folder", "stderr": ""},
+                {"rc": 0, "stdout": status_result("unknown")[2], "stderr": ""},
             ]
         }
         file_status = {"samples": [dict(folder["samples"][0])]}
@@ -575,20 +592,24 @@ class FixtureSocketIntegrationTests(unittest.TestCase):
                "NCPIN_SOCKET": socket_path}
         # Grosszuegige Schwelle: Hier zaehlt die deterministische Korrektheit
         # des Ende-zu-Ende-Pfads, nicht die enge Latenzgrenze des echten Gates.
-        proc = subprocess.run(
-            ["/usr/bin/python3", BENCH_PATH, "--json", "--runs", "1",
-             "--threshold", "3.0", "--sample", sample],
-            env=env, capture_output=True, text=True)
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                proc = subprocess.run(
+                    ["/usr/bin/python3", BENCH_PATH, "--json", "--runs", "1",
+                     "--threshold", "3.0", "--sample", sample],
+                    env=dict(env, NCPIN_LANGUAGE=language), capture_output=True, text=True)
 
-        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        report = json.loads(proc.stdout)
-        self.assertTrue(report["gate_pass"])
-        self.assertTrue(report["correctness_ok"])
-        self.assertIn("NCPIN_SOCKET=", report["interpreter"])
-        measurements = {m["name"]: m for m in report["measurements"]}
-        self.assertEqual(measurements["status-file"]["state"], "local")
-        self.assertEqual(measurements["list-folder"]["entries"], 1)
-        self.assertEqual(measurements["list-folder"]["samples"][0]["stdout"], "beispiel.txt")
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+                report = json.loads(proc.stdout)
+                self.assertTrue(report["gate_pass"])
+                self.assertTrue(report["correctness_ok"])
+                self.assertIn("NCPIN_SOCKET=", report["interpreter"])
+                self.assertIn("NCPIN_LANGUAGE=" + language, report["interpreter"])
+                self.assertIn("/usr/bin/python3 -B", report["interpreter"])
+                measurements = {m["name"]: m for m in report["measurements"]}
+                self.assertEqual(measurements["status-file"]["state"], "local")
+                self.assertEqual(measurements["list-folder"]["entries"], 1)
+                self.assertEqual(measurements["list-folder"]["samples"][0]["stdout"], "beispiel.txt")
 
 
 if __name__ == "__main__":

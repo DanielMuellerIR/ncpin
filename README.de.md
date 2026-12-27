@@ -69,6 +69,10 @@ statt das veränderte Ziel zu überschreiben.
 Der Aufruf `./install.sh --uninstall` entfernt ausschließlich Artefakte mit passendem ncpin-Besitzmarker
 beziehungsweise den exakten ncpin-Symlink.
 
+Version 1.4.1 (2026-12-27) schützt beim Bauen vor ausgetauschten Kopierzielen und räumt nach einem Abbruch auf. Jeder Release-Versuch hat ein eigenes Verzeichnis. Meldet der Installer einen Wiederherstellungspfad, bleibt er beim nächsten Versuch erhalten.
+
+Die beiden Apps und die Schnellaktionen verwenden dieselbe Rückfrage zur Speicherfreigabe. „Abbrechen“ bleibt vorausgewählt. Bei Baskisch als erster Sprache erscheinen nun auch die Finder-Namen auf Englisch. Fehlen für eine Sprache Ressourcen im Bundle, kann macOS für diese Namen eine weitere bevorzugte Sprache wählen.
+
 Version 1.4.0 (2026-12-26) ergänzt Englisch in beiden Apps, den Finder-Schnellaktionen, der CLI und dem Installer. Steht Deutsch in den macOS-Spracheinstellungen an erster Stelle, verwendet ncpin Deutsch. Sonst verwendet es Englisch. Nach einer Änderung der Systemsprache genügt ein Neustart. Bestehende Installationen erhalten die zweisprachigen Apps und Schnellaktionen einmalig über `./install.sh`. Die Dateipfade behalten die Namen `Lokal halten` und `Speicher freigeben`, damit vorhandene Verknüpfungen funktionieren.
 
 Befehle, Optionen, JSON-Schlüssel, Zustandswerte und Fehlercodes bleiben in beiden Sprachen gleich. Das JSON-Feld `error` enthält eine übersetzte Meldung. Skripte sollten den Exit-Code und, falls vorhanden, `error_code` auswerten.
@@ -295,9 +299,8 @@ nicht unterscheidbar und wird als `online` gemeldet.
 
 `tests/latency_bench.py` misst den **Overhead** pro Aufruf (Verbinden + Handshake + eine
 Zustands-Abfrage, ohne Netzwerk) und dient als Regressions-Gate — damit künftige Änderungen die
-Drop→fertig-Latenz nicht heimlich wieder hochziehen. Gemessen wird gegen denselben Interpreter,
-den die Droplet-Apps nutzen (macOS-System-Python `/usr/bin/python3`), nicht gegen das Python der
-Login-Shell.
+Drop→fertig-Latenz nicht heimlich wieder hochziehen. Wie die Droplets startet der Test `/usr/bin/python3 -B` mit vorgegebener Sprache
+(standardmäßig Englisch, für Deutsch `NCPIN_LANGUAGE=de`). Die Statusprüfung liest JSON.
 
 ```bash
 python3 tests/latency_bench.py            # Overhead messen, Gate prüfen (Exit 0/1/2)

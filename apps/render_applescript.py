@@ -8,6 +8,7 @@ ausgelieferten Droplet kein absoluter Pfad des Build-Macs.
 """
 
 import os
+from pathlib import Path
 import sys
 
 
@@ -24,7 +25,9 @@ def render(template, action, label):
     if '"' in label or "\\" in label:
         raise ValueError(tr("Anführungszeichen und Backslash sind im Label nicht erlaubt",
                             "Labels cannot contain double quotes or backslashes"))
+    dialog = Path(__file__).with_name("confirm-release.applescript").read_text(encoding="utf-8")
     return (template
+            .replace("@@CONFIRM_RELEASE@@", dialog)
             .replace("@@ACTION@@", action)
             .replace("@@LABEL@@", label))
 

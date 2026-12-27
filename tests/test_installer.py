@@ -210,6 +210,7 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn(os.path.realpath(os.path.join(self.copy, "ncpin")),
                          decompiled.stdout)
         self.assertIn("path to me", decompiled.stdout)
+        self.assertIn("default button cancelLabel cancel button cancelLabel", decompiled.stdout)
         self.assertIn("/Contents/Resources/ncpin", decompiled.stdout)
         self.assertIn("/usr/bin/python3 ", decompiled.stdout)
         self.assertNotIn("/tmp/ncpin-app.log", decompiled.stdout)
@@ -246,7 +247,7 @@ end run"""
             self.assertEqual(key, en + " (Nextcloud)")
             main = os.path.join(app, "Contents/Resources/Scripts/main.scpt")
             for languages, expected in (("(de-CH,en)", de), ("(en-GB,de)", en),
-                                        ("(fr-FR,de-DE,en)", en)):
+                                        ("(fr-FR,de-DE,en)", en), ("(eu-ES,de-DE,en-US)", en)):
                 with self.subTest(app=de, languages=languages):
                     for code, arguments, labels in (
                             (metadata, [app, service, key], [expected, expected + " (Nextcloud)"]),

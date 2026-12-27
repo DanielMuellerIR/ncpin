@@ -67,6 +67,10 @@ backup and reports its path instead of overwriting the changed target.
 `./install.sh --uninstall` removes only artifacts with the matching ncpin ownership marker or the
 exact ncpin symlink.
 
+Version 1.4.1 (2026-12-27) protects against swapped copy destinations and cleans up interrupted builds. Each release attempt uses its own directory. If the installer reports a recovery path, the next attempt leaves it intact.
+
+The apps and Quick Actions share the same confirmation dialog for freeing up space. Cancel remains the default. Finder now shows English names when Basque is the first preferred language. If a bundle lacks resources for a language, macOS may choose another preferred language for these names.
+
 Version 1.4.0 (2026-12-26) adds English to the apps, Finder Quick Actions, command line and installer. ncpin uses German when German is the first preferred language in macOS and English otherwise. Restart after changing the system language. Existing installations need one update with `./install.sh` to get the bilingual apps and workflows. Their paths on disk still use `Lokal halten` and `Speicher freigeben` so existing links continue to work.
 
 Commands, flags, JSON keys, state values and error codes stay the same in both languages. The JSON `error` field contains a localized message. For scripts, use exit codes and `error_code` where available.
@@ -296,8 +300,8 @@ placeholder and reports as `online`.
 
 `tests/latency_bench.py` measures the per-call **overhead** (connect + handshake + one state
 query, no network) and acts as a regression gate, so future changes can't silently make the
-drop→done latency creep back up. It runs against the same interpreter the droplet apps use
-(macOS system python `/usr/bin/python3`), not your login-shell python.
+drop→done latency creep back up. Like the droplet apps, the benchmark runs `/usr/bin/python3 -B` with the language set
+in advance (English by default, or `NCPIN_LANGUAGE=de` for German). Status checks use JSON.
 
 ```bash
 python3 tests/latency_bench.py            # measure overhead, check the gate (exit 0/1/2)

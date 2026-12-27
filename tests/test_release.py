@@ -92,14 +92,20 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), b"verified-image")
             self.assertFalse((root / "ncpin-unfertig.dmg").exists())
 
-    def test_failed_build_preserves_the_previous_release_image(self):
+    def test_failed_build_and_retry_preserve_recovery_files_and_previous_image(self):
         with tempfile.TemporaryDirectory(prefix="ncpin-release-") as temp:
             root = Path(temp)
             shutil.copy2(REPO / "release.sh", root / "release.sh")
             (root / "tools").mkdir()
             shutil.copy2(REPO / "tools/language.zsh", root / "tools")
             installer = root / "install.sh"
-            installer.write_text("#!/bin/zsh\nexit 1\n")
+            installer.write_text("""#!/bin/zsh
+set -eu
+mkdir -p "$2/.ncpin-build-fixture"
+print -r -- "$2" >> stages
+print -r -- "$ATTEMPT" > "$2/.ncpin-build-fixture/foreign"
+exit 1
+""")
             installer.chmod(0o755)
             fakebin = root / "bin"
             fakebin.mkdir()
@@ -111,9 +117,14 @@ class ReleaseTests(unittest.TestCase):
             image.write_bytes(b"previous-verified-image")
             env = dict(os.environ, NCPIN_LANGUAGE="de", PATH=str(fakebin) + ":/usr/bin:/bin",
                        NOTARY_PROFILE="fixture", NCPIN_SIGN_ID="fixture")
-            result = subprocess.run(["/bin/zsh", str(root / "release.sh"), "--no-finder-layout"],
-                                    cwd=root, env=env, capture_output=True, text=True, timeout=15)
-            self.assertNotEqual(result.returncode, 0)
+            for attempt in ("first", "retry"):
+                result = subprocess.run(["/bin/zsh", str(root / "release.sh"), "--no-finder-layout"],
+                                        cwd=root, env=dict(env, ATTEMPT=attempt),
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            first, retry = (root / "stages").read_text().splitlines()
+            self.assertEqual((root / first / ".ncpin-build-fixture/foreign").read_text(), "first\n")
+            self.assertNotEqual(first, retry)
             self.assertTrue(image.exists(), result.stdout + result.stderr)
             self.assertEqual(image.read_bytes(), b"previous-verified-image")
 

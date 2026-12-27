@@ -93,7 +93,8 @@ if ! notary_profile_works; then
 	exit 2
 fi
 
-STAGE="build/release"
+STAGE=""
+STAGED=0
 VOLNAME="ncpin"
 DIST="build/dmg"
 DMG="$DIST/ncpin.dmg"
@@ -120,6 +121,13 @@ MOUNT_DIR="/Volumes/$VOLNAME"
 ATTACHED_DEV=""
 
 cleanup() {
+	if [ "$STAGED" -eq 1 ]; then
+		rm -rf -- "$STAGE"
+	elif [ -n "$STAGE" ]; then
+		# Bei einem Abbruch können hier fremde Dateien zur Bergung liegen.
+		rmdir -- "$STAGE" 2>/dev/null || ncpin_message "Zwischenstand erhalten unter $STAGE" \
+			"Staged files preserved at $STAGE" >&2
+	fi
 	if [ -n "$ATTACHED_DEV" ]; then
 		hdiutil detach "$ATTACHED_DEV" >/dev/null 2>&1 \
 			|| hdiutil detach "$ATTACHED_DEV" -force >/dev/null 2>&1 || true
@@ -133,10 +141,13 @@ cleanup() {
 trap cleanup EXIT
 
 ncpin_message "=== 1/3 Droplets bauen, signieren, notarisieren ===" "=== 1/3 Build, sign and notarize the apps ==="
-rm -rf -- "$STAGE"
+# Frühere Wiederherstellungspfade auch bei einem erneuten Versuch erhalten.
+STAGE="$(mktemp -d build/release.XXXXXX)"
 ./install.sh --stage-only "$STAGE"
+STAGED=1
+APPS=("$STAGE/Lokal halten.app" "$STAGE/Speicher freigeben.app")
 
-for app in "$STAGE"/*.app(N); do
+for app in "${APPS[@]}"; do
 	xcrun stapler validate "$app"
 done
 
@@ -156,7 +167,7 @@ fi
 # und wären hier eine Einladung, sie an die falsche Stelle zu ziehen.
 PAYLOAD="$(mktemp -d)"
 trap 'rm -rf -- "$PAYLOAD"; cleanup' EXIT
-for app in "$STAGE"/*.app(N); do
+for app in "${APPS[@]}"; do
 	/usr/bin/ditto "$app" "$PAYLOAD/${app:t}"
 done
 cat > "$PAYLOAD/README.txt" <<'EOF'

@@ -15,8 +15,8 @@ Das Nicht-Offensichtliche (WICHTIG, sonst gruen-aber-falsch gemessen):
   Die GUI-Apps laufen via LaunchServices -> `do shell script` -> minimaler PATH
   -> Apples System-Python /usr/bin/python3 (3.9.6), NICHT das Homebrew-Python der
   Login-Shell. Darum misst dieser Bench standardmaessig GEGEN GENAU DIESEN
-  Interpreter (`env -i PATH=/usr/bin:/bin /usr/bin/python3`). Nur so entspricht
-  die Messung dem echten App-Pfad.
+  Interpreter mit `-B` und vorab gesetzter Sprache. So startet die CLI wie im
+  Droplet keine eigene Sprachabfrage während der Messung.
 
 Voraussetzung:
   Laufender Nextcloud-Client mit Sync-Ordner; `ncpin doctor` muss gruen sein.
@@ -80,12 +80,15 @@ def build_runner(python_bin, clean_env):
     clean_env=False -> der uebergebene Interpreter mit der aktuellen Umgebung.
     """
     if clean_env:
-        prefix = list(GUI_CLEAN_ENV)
+        # Stabile Vorgabe für die Messreihe. Die automatische Sprachwahl der
+        # eigenständigen CLI wird separat in test_localization.py geprüft.
+        language = os.environ.get("NCPIN_LANGUAGE") or "en"
+        prefix = GUI_CLEAN_ENV + ["NCPIN_LANGUAGE=" + language]
         for variable in ("NCPIN_SOCKET", "NCPIN_CONFIG", "NCPIN_SUFFIX"):
             value = os.environ.get(variable)
             if value:
                 prefix.append("%s=%s" % (variable, value))
-        return prefix + [python_bin, NCPIN]
+        return prefix + [python_bin, "-B", NCPIN]
     return [python_bin, NCPIN]
 
 
@@ -297,25 +300,25 @@ def discover_folder(roots, sample):
 
 
 def parse_status_state(stdout):
-    """Liest den Zustand aus der menschenlesbaren status-Ausgabe.
-
-    Format: "<label>  <pfad>" mit label in {lokal, online-only, unbekannt}.
-    Ob ``unknown`` fuer das jeweilige Szenario gueltig ist, entscheidet danach
-    ``validate_measurement`` (Ordner duerfen gemischte Kindzustaende haben).
-    """
-    line = stdout.strip().splitlines()[0] if stdout.strip() else ""
-    first = line.split(None, 1)[0] if line else ""
-    return {"lokal": "local", "online-only": "online", "unbekannt": "unknown"}.get(first, "?")
+    """Nur ein gültiges status-Ergebnis darf den Ordnerzustand unknown melden."""
+    try:
+        payload = json.loads(stdout)
+    except (ValueError, TypeError):
+        return "?"
+    if not isinstance(payload, list) or len(payload) != 1:
+        return "?"
+    row = payload[0]
+    if (not isinstance(row, dict) or row.get("op") != "status" or "error" in row
+            or not isinstance(row.get("path"), str) or not row["path"]
+            or row.get("state") not in ("local", "online", "unknown")):
+        return "?"
+    return row["state"]
 
 
 def read_status_state(runner, sample):
     """Liest einen einzelnen Zustand robust aus der JSON-CLI-Ausgabe."""
     dt, rc, out, err = run_ncpin(runner, ["status", sample, "--json"])
-    try:
-        payload = json.loads(out)
-        state = payload[0].get("state") if len(payload) == 1 else "unknown"
-    except (ValueError, TypeError, KeyError, IndexError):
-        state = "unknown"
+    state = parse_status_state(out)
     if rc != 0 or state not in ("local", "online"):
         state = "unknown"
     return state, {"elapsed_ms": round(dt * 1000, 1), "rc": rc,
@@ -657,8 +660,8 @@ def main(argv):
 
     # 2) Overhead-Szenarien (kein Netzwerk) — das sind die gegateten Messungen.
     scenarios = [
-        ("status-file", ["status", sample], True),
-        ("status-folder", ["status", folder], True),
+        ("status-file", ["status", sample, "--json"], True),
+        ("status-folder", ["status", folder, "--json"], True),
         # 'list' speist das Auswahlmenue der Toolbar-App -> dessen Drop->fertig
         # haengt an genau diesem Overhead, also mitmessen + gaten.
         ("list-folder", ["list", folder], True),

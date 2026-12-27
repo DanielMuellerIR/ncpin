@@ -36,30 +36,19 @@ def uuid():
 def build(action, title, ncpin, out_bundle):
     # Automator kennt den Ort seines Workflows nicht. Sprachwahl und Texte
     # deshalb einbetten, statt zur Laufzeit Dateien aus dem Repo zu lesen.
-    language = (Path(__file__).resolve().parents[1] / "tools/language.zsh").read_text()
+    repo = Path(__file__).resolve().parents[1]
+    language = (repo / "tools/language.zsh").read_text(encoding="utf-8")
     if action == "local":
         note = 'ncpin_message "Download angefordert." "Download requested."'
     else:
         note = 'ncpin_message "Speicherfreigabe angefordert." "Request to free up space submitted."'
     confirmation = ""
     if action == "online":
-        dialog = """if (system attribute "NCPIN_LANGUAGE") is "de" then
-    set question to "Speicher in ausgewählten Ordnern freigeben?"
-    set explanation to "Die Aktion wirkt rekursiv auf Dateien und alle Unterordner. Die Dateien bleiben in Nextcloud erhalten und müssen vor der nächsten lokalen Nutzung erneut heruntergeladen werden."
-    set cancelLabel to "Abbrechen"
-    set releaseLabel to "Speicher freigeben"
-else
-    set question to "Free up space in the selected folders?"
-    set explanation to "This affects all files and subfolders. The files will remain in Nextcloud. You’ll need to download them again to use them locally."
-    set cancelLabel to "Cancel"
-    set releaseLabel to "Free Up Space"
-end if
-try
-    display dialog (question & return & return & explanation) with title releaseLabel buttons {cancelLabel, releaseLabel} default button cancelLabel cancel button cancelLabel with icon caution
-    return "confirm"
-on error number -128
-    return "cancel"
-end try"""
+        handler = (repo / "apps/confirm-release.applescript").read_text(encoding="utf-8")
+        dialog = handler + """
+if my confirmFolderRelease(system attribute "NCPIN_LANGUAGE") then return "confirm"
+return "cancel"
+"""
         confirmation = """
 for selected in "$@"; do
     if [ -d "$selected" ]; then

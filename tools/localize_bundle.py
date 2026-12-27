@@ -6,6 +6,14 @@ import sys
 from pathlib import Path
 
 
+# Ohne passende Ressource kann macOS bei [eu, de, en] Deutsch wählen.
+# Fester Satz statt der auf dem jeweiligen Build-Mac installierten Finder-Sprachen.
+BUNDLE_LANGUAGES = """
+    ar ca cs da de el en en_AU en_GB es es_419 eu fi fr fr_CA he hi hr hu id it
+    ja ko ms nl no pl pt pt_BR pt_PT ro ru sk sl sv th tr uk vi zh_CN zh_HK zh_TW
+""".split()
+
+
 def localize(bundle, action):
     contents = bundle / "Contents"
     info_path = contents / "Info.plist"
@@ -21,11 +29,7 @@ def localize(bundle, action):
     # Der unübersetzte Anzeigename muss zum Dateinamen passen. Sonst hält
     # Finder das Bundle für vom Nutzer umbenannt und ignoriert die Übersetzung.
     resources = contents / "Resources"
-    finder = Path("/System/Library/CoreServices/Finder.app/Contents/Resources")
-    # Ohne Eintrag für z.B. Französisch würde macOS in [fr, de, en] Deutsch
-    # wählen. Für alle anderen Finder-Sprachen gilt dieselbe englische Fassung.
-    languages = {"en", "de"} | {p.stem for p in finder.glob("*.lproj") if p.stem != "Base"}
-    for language in sorted(languages):
+    for language in BUNDLE_LANGUAGES:
         directory = resources / (language + ".lproj")
         directory.mkdir(parents=True, exist_ok=True)
         german = language.split("_")[0] == "de"

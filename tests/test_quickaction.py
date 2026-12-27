@@ -36,6 +36,7 @@ class QuickActionTests(unittest.TestCase):
         self.dialog.write_text(
             '#!/bin/zsh\n'
             'if [[ "$2" == *"display dialog"* ]]; then\n'
+            '  print -r -- "$2" > "$FIXTURE_DIALOG"\n'
             '  print -r -- "$FIXTURE_CONFIRM"\n'
             'else\n'
             '  print -r -- "$2"\n'
@@ -54,6 +55,7 @@ class QuickActionTests(unittest.TestCase):
         command = document["actions"][0]["action"]["ActionParameters"]["COMMAND_STRING"]
         command = command.replace("/usr/bin/osascript", self.generator._q(str(self.dialog)))
         env = dict(os.environ, NCPIN_LANGUAGE=language, FIXTURE_CALLS=str(self.calls), FIXTURE_RC=str(rc),
+                   FIXTURE_DIALOG=str(self.root / "dialog.applescript"),
                    FIXTURE_CONFIRM=confirm, FIXTURE_NOTIFY_RC=str(notify_rc))
         return subprocess.run(["/bin/zsh", "-c", command, "workflow", str(selected)],
                               env=env, capture_output=True, text=True, timeout=10)
@@ -92,6 +94,19 @@ class QuickActionTests(unittest.TestCase):
         result = self.run_workflow("online", selected, confirm="cancel")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.calls.exists())
+
+    def test_compiled_confirmation_defaults_to_cancel_in_both_languages(self):
+        result = self.run_workflow("online", self.root, confirm="cancel")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dialog = self.root / "dialog.applescript"
+        source = dialog.read_text()
+        self.assertIn('set cancelLabel to "Abbrechen"', source)
+        self.assertIn('set cancelLabel to "Cancel"', source)
+        self.assertIn("default button cancelLabel cancel button cancelLabel", source)
+        compiled = subprocess.run(
+            ["/usr/bin/osacompile", "-o", str(self.root / "dialog.scpt"), str(dialog)],
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
 
     def test_confirmed_folder_release_calls_cli(self):
         selected = self.root / "folder"
