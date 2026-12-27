@@ -2,61 +2,40 @@
 
 # ncpin
 
-Nextcloud-VFS-Pin per Kommandozeile setzen — **am kaputten Finder-Menü vorbei.**
+Mit ncpin lassen sich Dateien und Ordner aus Nextcloud unter macOS
+**lokal halten** oder auf **nur online** umstellen. Nextcloud lädt Dateien
+daraufhin herunter oder ersetzt lokale Kopien durch kleine Platzhalter.
 
-> **ℹ️ Client v34 hat den Unterbau ausgetauscht — ncpin 1.2 passt sich automatisch an.**
-> Client v34.0.0 (erschienen 2026-07-28) hat die lokale Socket-API auf macOS entfernt
-> ([PR #9463](https://github.com/nextcloud/desktop/pull/9463)): Die Finder-Integration läuft
-> seitdem über XPC, und der Client akzeptiert dort nur Prozesse mit Nextclouds eigener Team-ID —
-> ncpins ursprünglicher Transport war damit weg, ohne Einstellung, die ihn zurückbringt.
-> Seit **ncpin 1.2** nutzt das Werkzeug auf v34+ deshalb einen zweiten Transport: Die Sync-Engine
-> selbst nimmt Pin-Wünsche im suffix-Modus als **Datei-Umbenennungen** entgegen
-> ([discovery.cpp](https://github.com/nextcloud/desktop/blob/stable-34.0/src/libsync/discovery.cpp):
-> *„A suffix vfs file can be downloaded by renaming it to remove the suffix"* — und die
-> Gegenrichtung löst die Dehydrierung aus). Clients bis v33 laufen weiter über den klassischen
-> Socket; `ncpin doctor` zeigt den aktiven Transport an.
+ncpin bietet dieselben Aktionen über die Kommandozeile und zwei Apps an,
+auf die sich Dateien ziehen lassen. Das hilft auch, wenn die Nextcloud-
+Erweiterung im Finder kein Menü anzeigt.
 
-Setzt für Dateien/Ordner im Nextcloud-Sync-Ordner den Pin-Zustand:
-
-- **lokal halten** (hydrieren / „Immer lokal verfügbar") — lädt die echte Datei herunter
-- **Speicher freigeben** (dehydrieren / „Nur online verfügbar") — ersetzt sie durch einen winzigen Platzhalter
-
-## Warum
-
-Der Nextcloud-Client bietet diese Aktionen normalerweise im Finder-Rechtsklick über seine
-**FinderSync-Extension** an. Auf manchen macOS-Versionen (beobachtet: macOS 26.x mit Nextcloud
-33.0.5) lässt sich diese Extension nicht dauerhaft aktivieren — das Menü fehlt dann komplett.
-
-ncpin umgeht das: Die Extension ist nur ein Bote. Je nach Client-Version nutzt ncpin einen von
-zwei Transporten (automatisch gewählt):
-
-- **Socket-Transport (Client bis v33):** Der laufende Client bietet einen lokalen Unix-Socket an;
-  ncpin schickt exakt dieselben Befehle (`MAKE_AVAILABLE_LOCALLY` / `MAKE_ONLINE_ONLY`), die auch
-  die Extension schicken würde.
-- **Rename-Transport (Client v34+):** v34 hat diesen Socket entfernt. Die Sync-Engine liest
-  Pin-Wünsche im suffix-Modus aber weiterhin aus dem Dateisystem: `datei.pdf.nextcloud` →
-  `datei.pdf` umbenennen lässt den Client die Datei herunterladen; die Gegenrichtung dehydriert
-  sie. ncpin führt genau diese Umbenennungen aus, liest den Zustand direkt vom Dateisystem, holt
-  die Syncwurzeln aus der `nextcloud.cfg` des Clients und prüft jede Umbenennung gegen das
-  Sync-Journal. Hydrierungen verlangen einen virtuellen Eintrag mit passendem Inode und mtime,
-  Dehydrierungen passende Größe und mtime. Bei einer Abweichung bricht ncpin ab, bevor es im Ordner
-  die erste Datei umbenennt.
-
-Solange der Nextcloud-Client läuft, funktioniert ncpin — Extension hin oder her.
+Voraussetzung ist ein Nextcloud-Sync-Ordner mit virtuellen Dateien im
+`suffix`-Modus. Bis Client v33 verwendet ncpin den lokalen Unix-Socket.
+Seit Client v34 nimmt Nextcloud Pin-Wünsche über das Umbenennen von
+`.nextcloud`-Dateien entgegen. ncpin wählt den verfügbaren Weg automatisch.
+`./ncpin doctor` zeigt im ausgecheckten Projekt den erkannten Transport.
+[Technische Einzelheiten](#wie-es-funktioniert)
 
 ## Installation
 
+Für die beiden Apps allein das notarisiert gebaute DMG öffnen und die Apps
+nach „Programme“ ziehen. Für Kommandozeile und Schnellaktionen den Installer
+verwenden.
+
 ```sh
-git clone <repo> ~/git/ncpin     # oder schon vorhanden
-cd ~/git/ncpin
-./install.sh
+./install.sh   # im ausgecheckten Projekt
 ```
 
 Der Installer ist idempotent und pro-Mac:
 
-1. verlinkt die CLI `ncpin` in einen PATH-Ordner,
+1. verlinkt die CLI `ncpin` aus diesem Checkout in eines der üblichen
+   Binärverzeichnisse,
 2. baut zwei Apps nach `/Applications` (`Lokal halten`, `Speicher freigeben`) — dieses Ziel verlangt einen notarisierten Build, siehe unten,
-3. installiert zwei Finder-**Quick Actions** (Rechtsklick → Schnellaktionen).
+3. installiert zwei Finder-Schnellaktionen (Rechtsklick → Schnellaktionen).
+
+Das Checkout am selben Ort lassen, solange der CLI-Link verwendet wird.
+Liegt sein Zielordner außerhalb von `PATH`, meldet das der Installer.
 
 Apps und Workflows werden zunächst vollständig in einem temporären Verzeichnis gebaut und geprüft
 und erst danach atomar eingesetzt. Gleichnamige fremde Apps, Workflows oder CLI-Ziele werden nicht
@@ -69,39 +48,14 @@ statt das veränderte Ziel zu überschreiben.
 Der Aufruf `./install.sh --uninstall` entfernt ausschließlich Artefakte mit passendem ncpin-Besitzmarker
 beziehungsweise den exakten ncpin-Symlink.
 
-Version 1.4.1 (2026-12-27) schützt beim Bauen vor ausgetauschten Kopierzielen und räumt nach einem Abbruch auf. Jeder Release-Versuch hat ein eigenes Verzeichnis. Meldet der Installer einen Wiederherstellungspfad, bleibt er beim nächsten Versuch erhalten.
+Der Installer installiert seit 1.4.0 zweisprachige Apps und Schnellaktionen.
+Steht Deutsch in den macOS-Spracheinstellungen an erster Stelle, verwendet
+ncpin Deutsch. Andernfalls verwendet es Englisch. Die Namen auf dem Datenträger
+bleiben `Lokal halten` und `Speicher freigeben`. Finder kann je nach verfügbaren
+Lokalisierungen einen Namen aus einer weiteren bevorzugten Sprache anzeigen.
+[Änderungen](CHANGELOG.de.md)
 
-Die beiden Apps und die Schnellaktionen verwenden dieselbe Rückfrage zur Speicherfreigabe. „Abbrechen“ bleibt vorausgewählt. Bei Baskisch als erster Sprache erscheinen nun auch die Finder-Namen auf Englisch. Fehlen für eine Sprache Ressourcen im Bundle, kann macOS für diese Namen eine weitere bevorzugte Sprache wählen.
-
-Version 1.4.0 (2026-12-26) ergänzt Englisch in beiden Apps, den Finder-Schnellaktionen, der CLI und dem Installer. Steht Deutsch in den macOS-Spracheinstellungen an erster Stelle, verwendet ncpin Deutsch. Sonst verwendet es Englisch. Nach einer Änderung der Systemsprache genügt ein Neustart. Bestehende Installationen erhalten die zweisprachigen Apps und Schnellaktionen einmalig über `./install.sh`. Die Dateipfade behalten die Namen `Lokal halten` und `Speicher freigeben`, damit vorhandene Verknüpfungen funktionieren.
-
-Befehle, Optionen, JSON-Schlüssel, Zustandswerte und Fehlercodes bleiben in beiden Sprachen gleich. Das JSON-Feld `error` enthält eine übersetzte Meldung. Skripte sollten den Exit-Code und, falls vorhanden, `error_code` auswerten.
-
-Version 1.3.18 (2026-12-08) erhält fremde Dateien bei fehlgeschlagenem Staging und zeigt in der macOS-App den Grund für eine fehlgeschlagene Speicherfreigabe eines Ordners an. Der Latenztest läuft auch mit Python 3.7 und 3.8.
-
-Version 1.3.17 (2026-12-07) lässt pro Checkout einen Release-Lauf zu, stellt nach einem fehlgeschlagenen Staging-Austausch den bisherigen Bundle-Satz wieder her und vergleicht im Latenztest jede Ordnerliste mit den erwarteten Namen.
-
-Version 1.3.16 (2026-12-07) bietet in „Lokal halten“ für eine einzelne Datei mit veraltetem Platzhalter den direkten Download über Nextcloud an. „Speicher freigeben“ erkennt eine bereits umbenannte, noch vollständige Datei anhand des Sync-Journals als laufenden Auftrag.
-
-Version 1.3.15 (2026-11-12) erhält ausgetauschte Zwischenstände bei der Bereinigung und unterstützt den Stage-Bau mit modernen Python-Versionen.
-
-Version 1.3.14 (2026-11-10) lässt die beiden Apps die Übergabe des Pin-Auftrags bestätigen; Nextcloud arbeitet anschließend im Hintergrund weiter. Die Apps warten nicht mehr auf fertige Downloads und melden keinen Wartezeitfehler bei weiterlaufender Synchronisation. Prüf- und Übergabefehler werden weiterhin angezeigt; die CLI behält `--wait`.
-
-Version 1.3.13 (2026-11-10) räumt unveröffentlichte Stage-Kopien nach Buildfehlern oder Unterbrechungen auf und prüft vor dem Entfernen erneut Verzeichnisgrenzen und Artefaktidentität. Hat der Austausch bereits stattgefunden, erhält ein fehlgeschlagener Build den Altstand und meldet dessen Wiederherstellungspfad.
-
-Version 1.3.12 (2026-11-09) akzeptiert Socket-Syncwurzeln nur aus mit Zeilenumbruch abgeschlossenen `REGISTER_PATH`-Datensätzen. Ein abgeschnittener Handshake kann kein Elternverzeichnis außerhalb der eigentlichen Syncwurzel freigeben.
-
-Version 1.3.11 bindet Staging-Schreibzugriffe an das geöffnete Ausgabeverzeichnis und lehnt Verzeichnisänderungen während des Builds ab. Pin-Aktionen akzeptieren APFS-Schreibungsvarianten auch in der konfigurierten Syncwurzel. Unvollständige Socket-Flagfelder lösen kein `toggle` aus; Wartezeiten müssen positiv und endlich sein. Ordnernamen behalten im Picker ihren Suffix, damit die Rekursionsbestätigung greift. Der Releaseabschluss lehnt ein Verzeichnis am DMG-Pfad ab und erhält das geprüfte Image, falls der Austausch scheitert.
-
-Version 1.3.10 bindet jede registrierte Syncwurzel an ihren ursprünglichen Ort und ihre Dateisystemidentität, akzeptiert gültige APFS-Schreibungsvarianten und liest Ordnerlisten über einen geprüften Verzeichnisdeskriptor. Staging darf installierte Artefakte nicht überlappen; Uninstall prüft den Besitz nach dem Isolieren eines Ziels erneut. Quick Actions erhalten den CLI-Exitcode; ein fehlgeschlagener Release-Build erhält das vorherige DMG.
-
-Version 1.3.9 verarbeitet auch Unicode-Schreibungsvarianten, die nach dem Groß-/Kleinschreibungsabgleich erneut normalisiert werden müssen. Wird eine Installation nach einem atomaren Austausch unterbrochen, erkennt der Installer den erfolgten Austausch auch bei beendetem Helfer und stellt den Altstand wieder her, einschließlich mit `--force` ersetzter fremder Ziele.
-
-Version 1.3.8 ordnet anders geschriebene Dateinamen dem richtigen Hardlink zu, begrenzt Ordnerstichproben anhand aller Einträge und rollt unterbrochene Installationsaustausche zurück.
-
-Version 1.3.7 korrigiert die deutschen App- und Quick-Action-Texte, einschließlich der Umlaute im Ordner-Picker.
-
-### Signierung, Notarisierung & Berechtigungen
+### Signierung, Notarisierung und Berechtigungen
 
 Liegt ein **Developer-ID**-Zertifikat im Schlüsselbund, signiert `install.sh` die zwei Apps
 automatisch (Developer ID + Hardened Runtime), **notarisiert und stapelt** sie und prüft sie danach
@@ -120,11 +74,12 @@ einschließlich Alias-Pfaden. Stattdessen:
 NCPIN_APPS_DIR=<ziel> ./install.sh    # ausdrücklich gewähltes Ziel, z.B. ~/Applications
 ```
 
-Daneben gibt es zwei weitere Einstiegspunkte, die **nichts** installieren:
+Die Skripte für einen reinen Build oder ein DMG lassen die installierten
+Apps unberührt.
 
 ```sh
 ./build.sh [zielordner]           # nur bauen → build/ (Default)
-./release.sh                      # DMG mit den zwei Droplets, notarisiert
+./release.sh                      # signiertes und notarisiertes build/dmg/ncpin.dmg
 ./release.sh --no-finder-layout   # ohne Finder-Fensterlayout (headless)
 ```
 
@@ -133,27 +88,28 @@ Daneben gibt es zwei weitere Einstiegspunkte, die **nichts** installieren:
 Jede App trägt eine eigene Kopie der CLI `ncpin` im Bundle
 (`Contents/Resources/ncpin`) und löst sie zur Laufzeit bundle-relativ auf. In einem Droplet steht
 damit kein absoluter Pfad des Build-Macs; die Apps funktionieren auch, wenn man sie aus dem DMG auf
-einen anderen Mac zieht oder später verschiebt. Eine neu gebaute CLI erreicht eine installierte App
-nur über einen erneuten `./install.sh`-Lauf.
+einen anderen Mac zieht oder später verschiebt. Für eine neue CLI im App-Bundle die Apps erneut über `./install.sh`
+installieren oder durch neu gebaute Apps aus dem DMG ersetzen. Finder-
+Schnellaktionen verwenden die CLI der App am ursprünglichen Installationspfad.
 
 Die Apps prüfen und übergeben den Auftrag und bestätigen anschließend die Übergabe. Nextcloud führt Downloads oder Speicherfreigaben im Hintergrund zu Ende. Wer ausdrücklich auf den Zielzustand warten möchte, nutzt die CLI mit `--wait`.
 
 Bei einem veralteten Sync-Journaleintrag für eine einzelne `.nextcloud`-Datei bietet „Lokal halten“ die Schaltfläche **Mit Nextcloud laden** an. Nach der Bestätigung lädt der Client die Datei und kann sie anschließend in der Standard-App öffnen. Für ganze Ordner steht die Verfügbarkeitsaktion im Ordnermenü der Nextcloud-Einstellungen zur Verfügung.
 
-- Auto-erkannt; per Env steuerbar: `NCPIN_SIGN_ID`, `NOTARY_PROFILE` bzw. das ältere `NCPIN_NOTARY_PROFILE` (ein
-  `xcrun notarytool store-credentials`-Profil), `NCPIN_NOTARIZE=0` (bewusst nur signieren, z.B.
-  offline). Ein explizit leeres `NCPIN_SIGN_ID` erzwingt den lokalen Ad-hoc-Modus ohne
-  Schlüsselbundsuche.
-- Toolbar- / Schnellaktions-Weg schickt Apple Events an den Finder. Beim ersten Mal fragt macOS
+- Der Installer sucht die Developer ID automatisch oder verwendet `NCPIN_SIGN_ID`.
+  Ein leerer Wert erzwingt Ad-hoc-Signierung. `NCPIN_NOTARIZE=0` schaltet die
+  Notarisierung aus. Für den Profilnamen verwendet der Installer zuerst
+  `NCPIN_NOTARY_PROFILE`, dann `NOTARY_PROFILE` und danach die lokale
+  Git-Einstellung `ncpin.notaryProfile`. Für einen Release `NOTARY_PROFILE`
+  oder die Git-Einstellung verwenden.
+- Beim Klick auf die App in der Finder-Symbolleiste liest sie die aktuelle
+  Auswahl per Apple Events. Beim ersten Mal fragt macOS
   *„… möchte den Finder steuern"* → **Erlauben** (Systemeinstellungen → Datenschutz & Sicherheit →
   Automatisierung). Die Apps tragen das Entitlement `com.apple.security.automation.apple-events`,
   damit der Hardened Runtime das zulässt; ohne dieses blockt macOS das Event noch vor dem Prompt
   (Fehler `-1743`).
 
-## Nutzung über die Kommandozeile (auch für AI-Agenten / Skripte)
-
-**Das ist der primäre, headless-taugliche Weg.** Maschinenlesbarer Output via `--json`,
-aussagekräftige Exit-Codes — direkt aus Skripten/Agenten steuerbar.
+## Nutzung über die Kommandozeile
 
 ```sh
 ncpin local  ~/Nextcloud/Film.mp4       # lokal holen (hydrieren)
@@ -164,7 +120,7 @@ ncpin doctor                            # Client/Transport/Sync-Ordner prüfen
 
 ncpin local --wait ~/Nextcloud/Film.mp4 # blockiert, bis Zustand erreicht
 ncpin local --open-with-nextcloud ~/Nextcloud/Film.mp4 # erlaubt direktes Laden und Öffnen
-ncpin status --json ~/Nextcloud/*.pdf   # JSON je Pfad
+ncpin status --json ~/Nextcloud/*.pdf   # JSON-Array mit einem Ergebnis je Pfad
 ```
 
 `local`, `online` und `toggle` verlangen mindestens einen Pfad und erlauben `--wait`/`--timeout`;
@@ -172,7 +128,8 @@ ncpin status --json ~/Nextcloud/*.pdf   # JSON je Pfad
 Optionen enden mit Exit 2, bevor irgendein Transport angefasst wird. Optionen dürfen auch zwischen
 mehreren Pfaden stehen (macOS-System-Python eingeschlossen).
 
-Ordneraktionen schließen alle Unterordner ein. Vor dem Freigeben von Ordnerinhalten zeigt die CLI einen Rekursionshinweis (außer mit `--json` oder `--quiet`); Apps und Quick Actions verlangen eine Bestätigung, bevor sie den ersten gewählten Eintrag ändern. `list` lässt Namen mit Zeilenumbrüchen aus, damit daraus keine getrennten Picker-Einträge entstehen. Ein unlesbarer Ordner liefert Exit 1.
+Ordneraktionen wirken rekursiv. Beim Rename-Transport überspringt ncpin
+symbolische Links und versteckte Einträge. Vor dem Freigeben von Ordnerinhalten zeigt die CLI einen Rekursionshinweis (außer mit `--json` oder `--quiet`); Apps und Quick Actions verlangen eine Bestätigung, bevor sie den ersten gewählten Eintrag ändern. `list` lässt Namen mit Zeilenumbrüchen aus, damit daraus keine getrennten Picker-Einträge entstehen. Ein unlesbarer Ordner liefert Exit 1.
 
 Der Datei-Suffix wird automatisch aufgelöst: egal ob du `Film.mp4` oder den Platzhalter
 `Film.mp4.nextcloud` angibst.
@@ -212,7 +169,8 @@ $ ncpin status --json ~/Nextcloud/Beispiele/Nextcloud\ intro.mp4
 
 ## Nutzung im Finder
 
-**Am robustesten (funktioniert immer, auch bei kaputtem Finder-Subsystem): Droplet.**
+Zum Ziehen auf die Apps sind weder Finder-Erweiterung noch Finder-
+Automationsberechtigung erforderlich.
 
 - Die zwei Apps aus `/Applications` ins **Dock** legen. Datei(en) im Finder auswählen und auf das
   Dock-Icon **ziehen** → hydrieren / Speicher freigeben. Braucht weder Finder-Erweiterungen noch
@@ -220,7 +178,11 @@ $ ncpin status --json ~/Nextcloud/Beispiele/Nextcloud\ intro.mp4
 - Alternativ Dateien direkt auf die App ziehen (Dock, Finder, oder die App als Drop-Ziel in der
   Finder-Toolbar).
 
-**Wenn das Finder-Subsystem gesund ist, zusätzlich:**
+„Lokal halten“ fragt vor der Übergabe einer Datei mit veraltetem Platzhalter
+an Nextcloud nach. „Speicher freigeben“ fragt nach, bevor es ganze Ordner
+auf „nur online“ umstellt.
+
+### Schnellaktionen und Symbolleiste
 
 - **Rechtsklick → Schnellaktionen → „Lokal halten (Nextcloud)" / „Speicher freigeben (Nextcloud)"**.
 - **Toolbar-Klick:** App mit ⌘ in die Finder-Toolbar ziehen, dann in einem Nextcloud-Ordner
@@ -279,9 +241,9 @@ suffix-Modus eingebaut hat ([discovery.cpp](https://github.com/nextcloud/desktop
   Download öffnen;
 - **dehydrieren:** `datei.pdf` → `datei.pdf.nextcloud` umbenennen — der Client ersetzt den Inhalt
   durch einen 1-Byte-Platzhalter. Die Engine akzeptiert das nur, wenn Größe und mtime noch zum
-  Sync-Journal passen; ncpin prüft das deshalb **vorher** (gegen einen APFS-Klon des Journals, da
-  der laufende Client die SQLite-Datei exklusiv sperrt) und lehnt mit klarem Fehler ab, statt eine
-  still ignorierte Umbenennung zu hinterlassen. Eine Suffixdatei mit vollem Inhalt gilt bei einem
+  Sync-Journal passen. Da der laufende Client das Journal sperrt, prüft ncpin
+  eine temporäre Kopie, nach Möglichkeit einen APFS-Klon. Weichen die Werte ab,
+  lehnt ncpin den Auftrag vor der Umbenennung ab. Eine Suffixdatei mit vollem Inhalt gilt bei einem
   erneuten Freigabeauftrag als bereits beauftragt, wenn Inode, Größe und Änderungszeit mit der
   regulären Datei im Journal übereinstimmen. `--wait` wartet weiter auf den 1-Byte-Platzhalter;
 - **Zustand:** direkt aus dem Dateisystem — ein Platzhalter ist `<name>.nextcloud` mit exakt
@@ -292,8 +254,8 @@ suffix-Modus eingebaut hat ([discovery.cpp](https://github.com/nextcloud/desktop
   den gesamten Baum, bevor es die erste Datei umbenennt; ein veralteter Journal-Eintrag oder eine
   noch nicht gesyncte Datei hinterlässt damit keinen absichtlich halb umgestellten Ordner.
 
-Von der Engine geerbter Grenzfall: Eine echte 1-Byte-Datei ist von einem frischen Platzhalter
-nicht unterscheidbar und wird als `online` gemeldet.
+Eine echte 1-Byte-Datei mit dem Platzhalter-Suffix meldet ncpin als `online`,
+weil sie dieselben Merkmale wie ein Platzhalter hat.
 
 ## Tests / Latenz-Benchmark
 
@@ -329,15 +291,16 @@ Exit-Codes: `0` Gate grün · `1` Overhead über Schwelle (Standard 1,0 s) oder 
   Clients bis v33 steuert ncpin über die Socket-API, v34+ über den Rename-Transport.
 - python3 ≥ 3.7 — keine externen Abhängigkeiten. Das mit macOS gelieferte System-Python
   (`/usr/bin/python3`) reicht; die Droplet-Apps rufen genau dieses auf.
-- Sicherheits-Guard: ncpin fasst nur reale, symlink-aufgelöste Pfade **innerhalb** eines
-  registrierten Nextcloud-Ordners an und prüft diese Grenze unmittelbar vor Datei-/Transport-
-  Zugriffen.
+- ncpin löst Pfade einschließlich symbolischer Links auf und prüft vor dem
+  Zugriff, ob das Ziel in einem registrierten Nextcloud-Ordner liegt.
 
-## Multi-Mac
+## Umgang mit Daten
 
-Keine fest verdrahteten Benutzer- oder Repo-Pfade: Die Apps enthalten den tatsächlichen Pfad der
-installierten CLI sicher gequotet. Pro Mac einmal `./install.sh`; der aktive Transport wird
-dynamisch erkannt.
+ncpin übergibt den Auftrag lokal an Nextcloud. Der Nextcloud-Client übernimmt
+Downloads und Synchronisation. Für die Prüfung von Umbenennungen legt ncpin
+eine temporäre Kopie des Sync-Journals an und entfernt sie beim regulären
+Abschluss. Die Diagnose `ncpin doctor --json` kann lokale Ordner- und
+Konfigurationspfade enthalten.
 
 ## Lizenz
 
