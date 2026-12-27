@@ -304,4 +304,5 @@ Konfigurationspfade enthalten.
 
 ## Lizenz
 
-MIT — siehe [LICENSE](LICENSE).
+Für ncpin gilt die [MIT-Lizenz](LICENSE). Ein Build aus diesem Checkout legt
+eine Kopie unter `Contents/Resources/LICENSE` in beide App-Bundles.

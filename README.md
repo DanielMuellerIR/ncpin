@@ -295,4 +295,5 @@ folder and configuration paths.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+ncpin uses the [MIT license](LICENSE). Builds from this checkout include a
+copy at `Contents/Resources/LICENSE` in both app bundles.
