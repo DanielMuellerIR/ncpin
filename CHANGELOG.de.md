@@ -4,6 +4,10 @@
 
 `ncpin --version` zeigt die Version des ausgeführten Programms.
 
+## 1.4.2 (2026-12-28)
+
+Beide macOS-Apps enthalten den vollständigen Text der MIT-Lizenz.
+
 ## 1.4.1 (2026-12-27)
 
 Der Installer schützt beim Bauen vor ausgetauschten Kopierzielen und räumt nach einem Abbruch auf. Jeder
