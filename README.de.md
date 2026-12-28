@@ -254,8 +254,10 @@ suffix-Modus eingebaut hat ([discovery.cpp](https://github.com/nextcloud/desktop
   den gesamten Baum, bevor es die erste Datei umbenennt; ein veralteter Journal-Eintrag oder eine
   noch nicht gesyncte Datei hinterlässt damit keinen absichtlich halb umgestellten Ordner.
 
-Eine echte 1-Byte-Datei mit dem Platzhalter-Suffix meldet ncpin als `online`,
-weil sie dieselben Merkmale wie ein Platzhalter hat.
+Beim Rename-Transport meldet ncpin jede 1-Byte-Datei als `online`, auch ohne
+Platzhalter-Suffix. Beim Download entfernt der Client zuerst das Suffix und
+ersetzt erst danach den Platzhalter durch den Dateiinhalt. Eine echte Datei
+mit einem Byte sieht genauso aus. Deshalb fordert `toggle` den Download an.
 
 ## Tests / Latenz-Benchmark
 

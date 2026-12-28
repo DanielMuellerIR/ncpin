@@ -92,6 +92,44 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), b"verified-image")
             self.assertFalse((root / "ncpin-unfertig.dmg").exists())
 
+    def test_stage_replacement_at_stapler_failure_is_preserved(self):
+        with tempfile.TemporaryDirectory(prefix="ncpin-stapler-") as temp:
+            root = Path(temp)
+            (root / "tools").mkdir()
+            for filename in ("release.sh", "tools/language.zsh", "tools/atomic_replace.py"):
+                shutil.copy2(REPO / filename, root / filename)
+            installer = root / "install.sh"
+            installer.write_text("""#!/bin/zsh
+set -eu
+mkdir -p "$2/Lokal halten.app"
+print -r -- "$2" > stage
+python3 - "$2" >&3 <<'SCRIPT'
+import os, json, sys
+info = os.stat(sys.argv[1])
+print(json.dumps({"stage":[info.st_dev, info.st_ino],"items":{}}))
+SCRIPT
+""")
+            installer.chmod(0o755)
+            tool = root / "xcrun"
+            tool.write_text("""#!/bin/zsh
+set -eu
+[[ "$1" == notarytool ]] && exit 0
+stage=$(cat stage)
+mv "$stage" saved
+mkdir "$stage"
+echo keep > "$stage/other"
+exit 1
+""")
+            tool.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + ":/usr/bin:/bin", NOTARY_PROFILE="fixture",
+                       NCPIN_LANGUAGE="en", NCPIN_SIGN_ID="fixture")
+            result = subprocess.run(["/bin/zsh", "release.sh", "--no-finder-layout"],
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            stage = root / (root / "stage").read_text().strip()
+            self.assertEqual((stage / "other").read_text(), "keep\n")
+            self.assertIn("preserved", result.stderr)
+
     def test_failed_build_and_retry_preserve_recovery_files_and_previous_image(self):
         with tempfile.TemporaryDirectory(prefix="ncpin-release-") as temp:
             root = Path(temp)

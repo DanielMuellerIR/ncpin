@@ -246,8 +246,10 @@ for suffix mode ([discovery.cpp](https://github.com/nextcloud/desktop/blob/stabl
   tree before the first rename, so one stale journal entry or one not-yet-synced file cannot leave
   an intentionally half-converted folder.
 
-ncpin reports a genuine 1-byte file with the placeholder suffix as `online`
-because its size and name match a placeholder.
+With the rename transport, ncpin reports any 1-byte file as `online`, even without
+the placeholder suffix. During a download the client removes the suffix before
+replacing the placeholder with the file contents. A genuine 1-byte file looks
+the same, so `toggle` requests a download.
 
 ## Tests / latency benchmark
 

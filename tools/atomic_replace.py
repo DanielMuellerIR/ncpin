@@ -13,6 +13,7 @@ mit EEXIST ab, statt es still zu ersetzen — der Installer sieht die Kollision.
 from contextlib import contextmanager
 import ctypes
 import fcntl
+import json
 import os
 import plistlib
 import shutil
@@ -246,10 +247,23 @@ def stage_artifacts(destination, protected, installed, sources):
                     validate_holding()
                     artifact = os.path.join(holding, name)
                     with _defer_interrupts():
-                        os.mkdir(name, dir_fd=holding_fd)
-                        status = os.stat(name, dir_fd=holding_fd, follow_symlinks=False)
-                        new_identity = status.st_dev, status.st_ino
-                        prepared.append((artifact, name, new_identity))
+                        # Identität am zufälligen, noch unveröffentlichten Namen
+                        # binden. Am bekannten Bundle-Namen nie fremde Einträge
+                        # als eigene registrieren, auch nicht im Fehlerpfad.
+                        try:
+                            os.fchdir(holding_fd)
+                            scratch = os.path.basename(tempfile.mkdtemp(prefix=".bundle-", dir="."))
+                            scratch_fd = os.open(scratch, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                            try:
+                                status = os.fstat(scratch_fd)
+                                new_identity = status.st_dev, status.st_ino
+                                prepared.append((os.path.join(holding, scratch), name, new_identity))
+                                _renamex(scratch, name, RENAME_EXCL)
+                                prepared[-1] = (artifact, name, new_identity)
+                            finally:
+                                os.close(scratch_fd)
+                        finally:
+                            os.fchdir(fd)
                     # ditto führt bestehende Bäume zusammen. Ein ausgetauschter
                     # Name darf es deshalb schon beim Kopieren nicht umleiten.
                     with _checked_directory(holding_fd, name, new_identity) as bundle_fd:
@@ -321,6 +335,8 @@ def stage_artifacts(destination, protected, installed, sources):
             remove_checked(artifact, old_identity)
         validate_holding()
         os.rmdir(holding)
+        return {"stage": (identity.st_dev, identity.st_ino),
+                "items": {name: key for _, name, key in prepared}}
     finally:
         os.fchdir(previous)
         os.close(previous)
@@ -376,11 +392,42 @@ def remove_owned(target, kind, owner):
         os.rmdir(holding)
 
 
+def clean_release_stage(destination, receipt):
+    """Nur die vom Installer bestätigten Bundles aus dem gebundenen Ordner entfernen."""
+    fd = _open_directory(os.path.abspath(destination))
+    previous = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fchdir(fd)
+        if _entry_identity(".") != tuple(receipt["stage"]):
+            return False
+        for name, identity in receipt["items"].items():
+            if name in ("", ".", "..") or os.path.basename(name) != name:
+                raise ValueError("Invalid bundle name")
+            if _entry_identity(name) != tuple(identity):
+                continue
+            private = os.path.basename(tempfile.mkdtemp(prefix=".cleanup-", dir="."))
+            held = os.path.join(private, "bundle")
+            _renamex(name, held, RENAME_EXCL)
+            if _entry_identity(held) != tuple(identity):
+                return False
+            shutil.rmtree(held)
+            os.rmdir(private)
+        return not os.listdir(fd)
+    finally:
+        os.fchdir(previous)
+        os.close(previous)
+        os.close(fd)
+
+
 def main(argv):
     if argv and argv[0] == "--stage":
         separator = argv.index("--")
-        stage_artifacts(argv[1], argv[2], argv[3:separator], argv[separator + 1:])
+        receipt = stage_artifacts(argv[1], argv[2], argv[3:separator], argv[separator + 1:])
+        if os.environ.get("NCPIN_RELEASE_RECEIPT") == "1":
+            os.write(3, json.dumps(receipt).encode("ascii"))
         return 0
+    if len(argv) == 3 and argv[0] == "--clean-release":
+        return 0 if clean_release_stage(argv[1], json.loads(argv[2])) else 3
     if len(argv) == 3 and argv[0] in ("--remove-tree", "--remove-link"):
         kind = "tree" if argv[0] == "--remove-tree" else "link"
         return 0 if remove_owned(argv[1], kind, argv[2]) else 3

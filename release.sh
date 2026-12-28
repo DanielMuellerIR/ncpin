@@ -94,7 +94,7 @@ if ! notary_profile_works; then
 fi
 
 STAGE=""
-STAGED=0
+STAGE_RECEIPT=""
 VOLNAME="ncpin"
 DIST="build/dmg"
 DMG="$DIST/ncpin.dmg"
@@ -121,11 +121,11 @@ MOUNT_DIR="/Volumes/$VOLNAME"
 ATTACHED_DEV=""
 
 cleanup() {
-	if [ "$STAGED" -eq 1 ]; then
-		rm -rf -- "$STAGE"
-	elif [ -n "$STAGE" ]; then
-		# Bei einem Abbruch können hier fremde Dateien zur Bergung liegen.
-		rmdir -- "$STAGE" 2>/dev/null || ncpin_message "Zwischenstand erhalten unter $STAGE" \
+	if [ -n "$STAGE" ]; then
+		# Ohne Quittung niemals Inhalte löschen. Ein getauschtes Verzeichnis
+		# oder zusätzliche Einträge bleiben für die Wiederherstellung erhalten.
+		{ { [ -z "$STAGE_RECEIPT" ] || /usr/bin/python3 -B tools/atomic_replace.py --clean-release "$STAGE" "$STAGE_RECEIPT"; } \
+			&& rmdir -- "$STAGE" 2>/dev/null; } || ncpin_message "Zwischenstand erhalten unter $STAGE" \
 			"Staged files preserved at $STAGE" >&2
 	fi
 	if [ -n "$ATTACHED_DEV" ]; then
@@ -143,8 +143,10 @@ trap cleanup EXIT
 ncpin_message "=== 1/3 Droplets bauen, signieren, notarisieren ===" "=== 1/3 Build, sign and notarize the apps ==="
 # Frühere Wiederherstellungspfade auch bei einem erneuten Versuch erhalten.
 STAGE="$(mktemp -d build/release.XXXXXX)"
-./install.sh --stage-only "$STAGE"
-STAGED=1
+# Kanal 3 liefert ausschließlich die vom Installer ermittelten Identitäten.
+{
+	STAGE_RECEIPT="$(NCPIN_RELEASE_RECEIPT=1 ./install.sh --stage-only "$STAGE" 3>&1 1>&4)"
+} 4>&1
 APPS=("$STAGE/Lokal halten.app" "$STAGE/Speicher freigeben.app")
 
 for app in "${APPS[@]}"; do

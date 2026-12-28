@@ -141,7 +141,7 @@ def measure(runner, args, runs):
     }
 
 
-def validate_measurement(name, measurement, *, expected_names=None):
+def validate_measurement(name, measurement, *, expected_names=None, expected_path=None):
     """Prueft jede Wiederholung semantisch, getrennt von der Zeitstatistik."""
     samples = measurement.get("samples") or []
     if not samples:
@@ -154,7 +154,7 @@ def validate_measurement(name, measurement, *, expected_names=None):
         allowed_states = (("local", "online") if name == "status-file" else
                           ("local", "online", "unknown"))
         for sample in samples:
-            state = parse_status_state(sample.get("stdout", ""))
+            state = parse_status_state(sample.get("stdout", ""), expected_path, name == "status-file")
             sample["state"] = state
             states.append(state)
             if sample.get("rc") != 0 or state not in allowed_states:
@@ -299,7 +299,7 @@ def discover_folder(roots, sample):
     return None
 
 
-def parse_status_state(stdout):
+def parse_status_state(stdout, expected_path, allow_placeholder=True):
     """Nur ein gültiges status-Ergebnis darf den Ordnerzustand unknown melden."""
     try:
         payload = json.loads(stdout)
@@ -312,13 +312,20 @@ def parse_status_state(stdout):
             or not isinstance(row.get("path"), str) or not row["path"]
             or row.get("state") not in ("local", "online", "unknown")):
         return "?"
+    if not expected_path or not os.path.isabs(row["path"]) or "\0" in row["path"]:
+        return "?"
+    candidates = [expected_path]
+    if allow_placeholder:
+        candidates.append(expected_path + SUFFIX)
+    if os.path.realpath(row["path"]) not in {os.path.realpath(path) for path in candidates}:
+        return "?"
     return row["state"]
 
 
 def read_status_state(runner, sample):
     """Liest einen einzelnen Zustand robust aus der JSON-CLI-Ausgabe."""
     dt, rc, out, err = run_ncpin(runner, ["status", sample, "--json"])
-    state = parse_status_state(out)
+    state = parse_status_state(out, sample)
     if rc != 0 or state not in ("local", "online"):
         state = "unknown"
     return state, {"elapsed_ms": round(dt * 1000, 1), "rc": rc,
@@ -674,7 +681,7 @@ def main(argv):
         m["name"] = name
         m["cmd"] = "ncpin " + " ".join(cmd[:1])  # nur das Verb, keine Pfade ins JSON
         m["gated"] = gated
-        correct = validate_measurement(name, m, expected_names=expected_names)
+        correct = validate_measurement(name, m, expected_names=expected_names, expected_path=cmd[1])
         m["correct"] = correct
         if not correct:
             correctness_ok = False

@@ -157,7 +157,7 @@ class StagingTests(unittest.TestCase):
         def replace(source, target, flags):
             nonlocal interrupted
             rename(source, target, flags)
-            if target == "three.workflow" and not interrupted:
+            if not source.startswith(".bundle-") and target == "three.workflow" and not interrupted:
                 interrupted = True
                 raise KeyboardInterrupt
 
@@ -176,7 +176,7 @@ class StagingTests(unittest.TestCase):
         rename = self.helper._renamex
 
         def fail_publish(source, destination, flags):
-            if Path(destination).parent == Path("."):
+            if not source.startswith(".bundle-") and Path(destination).parent == Path("."):
                 raise OSError("publish failed")
             return rename(source, destination, flags)
 
@@ -197,7 +197,7 @@ class StagingTests(unittest.TestCase):
         def swap_then_fail(source, destination, flags):
             nonlocal interrupted
             original(source, destination, flags)
-            if not interrupted and destination == "Speicher freigeben.app":
+            if not source.startswith(".bundle-") and not interrupted and destination == "Speicher freigeben.app":
                 interrupted = True
                 raise OSError("after swap")
 
@@ -209,6 +209,32 @@ class StagingTests(unittest.TestCase):
         for source in self.sources:
             self.assertEqual((self.stage / Path(source).name / "data").read_text(), "previous")
         self.assert_installation_unchanged()
+
+    def test_collision_before_bundle_publication_preserves_foreign_file(self):
+        rename = self.helper._renamex
+
+        def insert_file(source, destination, flags):
+            if Path(source).name.startswith(".bundle-") and Path(destination).name.endswith(".app"):
+                Path(destination).write_text("foreign")
+            return rename(source, destination, flags)
+
+        with mock.patch.object(self.helper, "_renamex", side_effect=insert_file):
+            with self.assertRaises(RuntimeError):
+                self.run_stage()
+        holding, = self.stage.iterdir()
+        self.assertEqual((holding / Path(self.sources[0]).name).read_text(), "foreign")
+
+    def test_release_cleanup_is_bound_to_original_artifacts(self):
+        receipt = self.helper.stage_artifacts(str(self.stage), str(self.protected), [], self.sources)
+        saved = self.root / "saved"
+        self.stage.rename(saved)
+        self.stage.mkdir()
+        (self.stage / "foreign").write_text("keep")
+        self.assertFalse(self.helper.clean_release_stage(str(self.stage), receipt))
+        self.assertEqual((self.stage / "foreign").read_text(), "keep")
+        (saved / "unrelated").write_text("keep")
+        self.assertFalse(self.helper.clean_release_stage(str(saved), receipt))
+        self.assertEqual(list(saved.iterdir()), [saved / "unrelated"])
 
     def test_replacement_before_ditto_keeps_same_named_foreign_file(self):
         run = self.helper.subprocess.run
@@ -248,7 +274,7 @@ class StagingTests(unittest.TestCase):
                         mkdir(path, *args, **kwargs)
                         target = Path(path).name
                         if (target.startswith(".ncpin-build-") if at_holding
-                                else target == Path(self.sources[0]).name):
+                                else target.startswith(".bundle-")):
                             signal.raise_signal(signum)
 
                     with self.subTest(signal=signum, holding=at_holding), \
@@ -273,7 +299,11 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(list(self.stage.iterdir()), [])
 
     def test_replaced_pending_artifact_is_preserved(self):
+        rename = self.helper._renamex
+
         def replace_pending(source, destination, flags):
+            if source.startswith(".bundle-") or Path(destination).parent != Path("."):
+                return rename(source, destination, flags)
             held = Path(source)
             held.rename(self.root / "saved-new")
             held.mkdir()

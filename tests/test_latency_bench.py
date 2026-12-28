@@ -27,8 +27,8 @@ def load_bench():
     return module
 
 
-def status_result(state, rc=0):
-    payload = [{"path": "/fixture", "op": "status", "state": state}]
+def status_result(state, rc=0, path="/fixture"):
+    payload = [{"path": path, "op": "status", "state": state}]
     return 0.01, rc, json.dumps(payload), ""
 
 
@@ -69,7 +69,7 @@ class MeasurementTests(unittest.TestCase):
             measured = self.bench.measure(["runner"], ["status", "/fixture"], 2)
 
         self.assertEqual([sample["rc"] for sample in measured["samples"]], [1, 0])
-        self.assertFalse(self.bench.validate_measurement("status-file", measured))
+        self.assertFalse(self.bench.validate_measurement("status-file", measured, expected_path="/fixture"))
 
     def test_measure_list_removes_only_the_last_newline(self):
         results = [(0.01, 0, " Name \n\n", ""), (0.01, 0, " Endung ", "")]
@@ -91,7 +91,7 @@ class MeasurementTests(unittest.TestCase):
                 {"rc": 0, "stdout": "", "stderr": ""},
             ]
         }
-        self.assertFalse(self.bench.validate_measurement("status-folder", status))
+        self.assertFalse(self.bench.validate_measurement("status-folder", status, expected_path="/fixture"))
         self.assertFalse(self.bench.validate_measurement("list-folder", listing, expected_names=["Datei"]))
 
     def test_list_rejects_an_unrelated_success_line(self):
@@ -102,6 +102,17 @@ class MeasurementTests(unittest.TestCase):
                                        {"rc": 0, "stdout": wrong}]}
                 self.assertFalse(self.bench.validate_measurement("list-folder", listing, expected_names=expected))
 
+    def test_status_must_describe_the_requested_object(self):
+        result = status_result("local", path="/other")
+        for kind in ("status-file", "status-folder"):
+            measurement = {"samples": [{"rc": 0, "stdout": result[2]}]}
+            self.assertFalse(self.bench.validate_measurement(kind, measurement, expected_path="/fixture"))
+        with mock.patch.object(self.bench, "run_ncpin", return_value=result) as run:
+            self.assertFalse(self.bench.roundtrip(["runner"], "/fixture", 5)["ok"])
+            run.assert_called_once()
+        placeholder = status_result("online", path="/fixture" + self.bench.SUFFIX)[2]
+        self.assertEqual(self.bench.parse_status_state(placeholder, "/fixture"), "online")
+
     def test_invalid_status_is_never_a_mixed_folder(self):
         valid = json.loads(status_result("unknown")[2])[0]
         for output in ("unknown /folder", "null", "[]", "[null]", json.dumps(valid),
@@ -110,7 +121,7 @@ class MeasurementTests(unittest.TestCase):
                        json.dumps([{"state": "unknown"}])):
             with self.subTest(output=output):
                 measurement = {"samples": [{"rc": 0, "stdout": output}]}
-                self.assertFalse(self.bench.validate_measurement("status-folder", measurement))
+                self.assertFalse(self.bench.validate_measurement("status-folder", measurement, expected_path="/fixture"))
                 self.assertEqual(measurement["state"], "?")
 
     def test_clean_runner_without_override_sets_language_before_measurement(self):
@@ -128,9 +139,9 @@ class MeasurementTests(unittest.TestCase):
         file_status = {"samples": [dict(folder["samples"][0])]}
 
         self.assertTrue(
-            self.bench.validate_measurement("status-folder", folder))
+            self.bench.validate_measurement("status-folder", folder, expected_path="/fixture"))
         self.assertFalse(
-            self.bench.validate_measurement("status-file", file_status))
+            self.bench.validate_measurement("status-file", file_status, expected_path="/fixture"))
 
 
 class SampleValidationTests(unittest.TestCase):
@@ -325,7 +336,7 @@ class RenameTransportRoundtripTests(unittest.TestCase):
             state = "online" if os.stat(self.logical).st_size == 1 else "local"
         else:
             state = "unknown"
-        return status_result(state)
+        return status_result(state, path=self.logical)
 
     def make_fake_run(self, op_effects, on_status=None,
                       status_after_first=None):
@@ -349,7 +360,7 @@ class RenameTransportRoundtripTests(unittest.TestCase):
                 if on_status is not None:
                     on_status(status_calls[0])
                 if status_after_first is not None and status_calls[0] > 1:
-                    return status_result(status_after_first)
+                    return status_result(status_after_first, path=self.logical)
                 return self.fs_status_result()
             self.assertTrue(op_effects,
                             "unerwarteter Mutationsaufruf: %s" % verb)
